@@ -1,4 +1,3 @@
-import React from 'react';
 import { useTransferStore, initialProgress } from '../../store/useTransferStore';
 import { TransferQueue } from '../TransferQueue/TransferQueue';
 import './TransferProgress.css';

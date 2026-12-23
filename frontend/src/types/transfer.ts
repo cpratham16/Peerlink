@@ -48,7 +48,7 @@ export interface TransferSession {
 export interface StoredChunk {
   transferId: string;
   index: number;
-  data: Uint8Array;
+  data: Uint8Array<ArrayBuffer>;
 }
 
 export interface ResumeInit {

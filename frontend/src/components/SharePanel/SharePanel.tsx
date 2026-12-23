@@ -1,4 +1,4 @@
-import { QRCode } from 'react-qr-code';
+import QRCode from 'react-qr-code';
 import { useState } from 'react';
 import styles from './SharePanel.module.css';
 

@@ -17,7 +17,8 @@ export class SignalingService {
         return;
       }
 
-      this.ws = new WebSocket(wsUrl);
+      const socket = new WebSocket(wsUrl);
+      this.ws = socket;
 
       this.ws.onopen = () => {
         this.onLog?.('WS connected');
@@ -26,7 +27,9 @@ export class SignalingService {
 
       this.ws.onerror = (e) => reject(e);
 
-      this.ws.onclose = () => {
+      socket.onclose = () => {
+        reject(new Error('Signaling connection closed'));
+        if (socket !== this.ws) return;
         const store = useConnectionStore.getState();
         if (store.peerState !== 'connected') {
           store.setPeerState('disconnected');

@@ -1,6 +1,7 @@
 import { useTransferStore } from '../store/useTransferStore';
 import { useConnectionStore } from '../store/useConnectionStore';
 import type { FileMetadata, TransferMessage, TransferComplete, TransferSession, NackRange } from '../types/transfer';
+import { resumeSendFile } from './TransferService';
 import { getChunkTier } from './ChunkingService';
 import { getVerificationMode, computeCRC32, computeSHA256, buildMerkleTree } from './VerificationService';
 import type { VerificationMode } from './VerificationService';
@@ -17,13 +18,13 @@ import {
 
 // Internal state for the current receive session
 // chunks[] is ONLY populated for tiny/medium files (<100MB) — large/huge assemble from IndexedDB
-let chunks: Uint8Array[] = [];
+let chunks: Uint8Array<ArrayBuffer>[] = [];
 let metadata: FileMetadata | null = null;
 let bytesReceived = 0;
 
 // IndexedDB persistence state
 let currentTransferId: string | null = null;
-let chunkBuffer: { index: number; data: Uint8Array }[] = [];
+let chunkBuffer: { index: number; data: Uint8Array<ArrayBuffer> }[] = [];
 let bufferBytes = 0;
 const FLUSH_THRESHOLD = 5 * 1024 * 1024; // 5MB
 let chunkIndex = 0;
@@ -55,15 +56,36 @@ export async function onDataChannelMessage(event: MessageEvent): Promise<void> {
       // F-3: now awaited so flush failures are tracked before the next chunk arrives
       await handleBinaryChunk(event.data);
     }
-  } catch (err: any) {
-    useTransferStore.getState().failTransfer(err.message || 'Receive error');
+  } catch (err) {
+    useTransferStore.getState().failTransfer(err instanceof Error ? err.message : 'Receive error');
   }
 }
 
 async function handleControlMessage(data: string): Promise<void> {
   const msg = JSON.parse(data) as TransferMessage;
 
-  if (msg.type === 'file-metadata') {
+  if (msg.type === 'nack-report') {
+    const { dataChannel, roomId } = useConnectionStore.getState();
+    const { queue, activeTransferId } = useTransferStore.getState();
+    const active = queue.find(item => item.id === activeTransferId);
+    if (!active?.file || active.id !== msg.transferId || msg.roomId !== roomId ||
+        dataChannel?.readyState !== 'open' || active.metadata?.totalChunks !== msg.totalChunks ||
+        !Number.isSafeInteger(msg.totalChunks) || !Array.isArray(msg.missingRanges)) return;
+    let lastIndex = -1;
+    for (const range of msg.missingRanges) {
+      if (!range || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+          range.start <= lastIndex || range.end < range.start || range.end >= msg.totalChunks) return;
+      lastIndex = range.end;
+    }
+    await resumeSendFile(active.file, dataChannel, msg.missingRanges, active.id);
+  } else if (msg.type === 'file-metadata') {
+    if (!Number.isSafeInteger(msg.fileSize) || msg.fileSize < 0 ||
+        !Number.isSafeInteger(msg.chunkSize) || msg.chunkSize <= 0 ||
+        msg.totalChunks !== Math.ceil(msg.fileSize / msg.chunkSize) ||
+        typeof msg.fileName !== 'string' || !msg.fileName || typeof msg.fileType !== 'string' ||
+        (msg.transferId !== undefined && typeof msg.transferId !== 'string')) {
+      throw new Error('Invalid file metadata');
+    }
     await resetReceiver();
 
     metadata = msg;
@@ -179,8 +201,8 @@ async function flushBuffer(): Promise<void> {
 
   try {
     await saveChunks(currentTransferId, toFlush);
-  } catch (err: any) {
-    if (err?.name === 'QuotaExceededError') {
+  } catch (err) {
+    if (err instanceof Error && err.name === 'QuotaExceededError') {
       // Storage full — track which indices failed so NACK correctly requests them on resume
       toFlush.forEach(c => flushFailedIndices.add(c.index));
       console.warn(
@@ -249,8 +271,8 @@ async function assembleAndDownload(completeMsg: TransferComplete): Promise<void>
     } else {
       await inMemoryAssembly(metadata, completeMsg, mode);
     }
-  } catch (err: any) {
-    useTransferStore.getState().failTransfer(err.message || 'File assembly failed');
+  } catch (err) {
+    useTransferStore.getState().failTransfer(err instanceof Error ? err.message : 'File assembly failed');
   }
 }
 
@@ -325,7 +347,7 @@ async function streamAssembly(
     for (let i = 0; i < meta.totalChunks; i++) {
       const record = await getChunk(transferId, i);
       if (!record) throw new Error(`Missing chunk ${i} during verification`);
-      localHashes.push(await computeSHA256(record.data.buffer as ArrayBuffer));
+      localHashes.push(await computeSHA256(record.data.buffer));
     }
     const tree = await buildMerkleTree(localHashes);
     isValid = (tree.getRoot().toString('hex') === completeMsg.rootHash);
@@ -346,9 +368,12 @@ async function streamAssembly(
   useTransferStore.getState().setVerificationStatus(verificationStatus);
 
   // F-2: Stream to disk chunk-by-chunk
-  if ('showSaveFilePicker' in window) {
-    // Chrome 86+ / Firefox 116+: native file picker → write directly to disk
-    await streamToFilesystem(transferId, meta.fileName, meta.totalChunks);
+  const picker: Window & {
+    showSaveFilePicker?(options: { suggestedName: string }): Promise<FileSystemFileHandle>;
+  } = window;
+  if (picker.showSaveFilePicker) {
+    const handle = await picker.showSaveFilePicker({ suggestedName: meta.fileName });
+    await streamToFilesystem(transferId, handle, meta.totalChunks);
   } else {
     // Fallback: collect from IndexedDB into Blob (memory-bounded by available RAM)
     await streamToBlob(transferId, meta.fileName, meta.fileType, meta.totalChunks);
@@ -364,11 +389,9 @@ async function streamAssembly(
 // F-2: O(chunkSize) memory — each chunk is written to disk then released
 async function streamToFilesystem(
   transferId: string,
-  fileName: string,
+  fileHandle: FileSystemFileHandle,
   totalChunks: number
 ): Promise<void> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const fileHandle = await (window as any).showSaveFilePicker({ suggestedName: fileName });
   const writable = await fileHandle.createWritable();
   try {
     for (let i = 0; i < totalChunks; i++) {
@@ -391,7 +414,7 @@ async function streamToBlob(
   fileType: string,
   totalChunks: number
 ): Promise<void> {
-  const blobParts: Uint8Array[] = [];
+  const blobParts: BlobPart[] = [];
   for (let i = 0; i < totalChunks; i++) {
     const record = await getChunk(transferId, i);
     if (!record) throw new Error(`Missing chunk ${i} during blob assembly`);

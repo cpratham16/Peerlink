@@ -1,7 +1,8 @@
 import { useRef, useCallback } from 'react';
 import { useConnectionStore } from '../store/useConnectionStore';
 import type { SignalingService } from '../services/SignalingService';
-import type { SignalingMessage, IceServersResponse } from '../types/signaling';
+import { getIceServers } from '../services/Api';
+import type { SignalingMessage } from '../types/signaling';
 
 export function useWebRTC(signalingService: SignalingService, onLog?: (msg: string) => void) {
   // For receivers: single RTCPeerConnection to the initiator
@@ -14,7 +15,6 @@ export function useWebRTC(signalingService: SignalingService, onLog?: (msg: stri
   const { setPeerState, setDataChannel, setError, setPeerId } = useConnectionStore();
   
   const iceCheckingTimerRef = useRef<number | null>(null);
-  const remoteIceCandidatesQueue = useRef<RTCIceCandidateInit[]>([]);
   // Per-peer ICE candidate queue for multi-receiver (keyed by peerId)
   const perPeerIceQueue = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   // Cached ICE servers from the first fetch
@@ -160,14 +160,14 @@ export function useWebRTC(signalingService: SignalingService, onLog?: (msg: stri
           onLog?.('Rollback local description (polite peer)');
           await pc.setLocalDescription({ type: 'rollback' });
         }
-        await pc.setRemoteDescription({ type: msg.type as any, sdp: msg.sdp });
+        await pc.setRemoteDescription({ type: msg.type, sdp: msg.sdp });
 
         // Flush queued ICE candidates for this sender
         const queueKey = msg.peerId || 'default';
         const queued = perPeerIceQueue.current.get(queueKey) ?? [];
         while (queued.length > 0) {
           const candidate = queued.shift()!;
-          await pc.addIceCandidate(candidate).catch((e: any) => onLog?.(`Queued ICE error: ${e.message}`));
+          await pc.addIceCandidate(candidate).catch(() => onLog?.('Queued ICE candidate rejected'));
         }
         perPeerIceQueue.current.set(queueKey, queued);
 
@@ -201,98 +201,91 @@ export function useWebRTC(signalingService: SignalingService, onLog?: (msg: stri
   }, [signalingService, setPeerId, setPeerState, setError, createPeerConnection, onLog]);
 
   const initConnection = useCallback(async (roomIdParam: string, asInitiator: boolean) => {
-    try {
-      setPeerState('connecting');
-      onLog?.('Fetching TURN credentials...');
-      const response = await fetch('/api/turn-credentials');
-      const { iceServers } = await response.json() as IceServersResponse;
-      cachedIceServersRef.current = iceServers;
-      onLog?.(`Received ${iceServers.length} ICE server(s)`);
+    setPeerState('connecting');
+    onLog?.('Fetching TURN credentials...');
+    const { iceServers } = await getIceServers();
+    cachedIceServersRef.current = iceServers;
+    onLog?.(`Received ${iceServers.length} ICE server(s)`);
 
-      if (!asInitiator) {
-        // Receiver: single RTCPeerConnection back to the initiator
-        const pc = new RTCPeerConnection({ iceServers });
-        pcRef.current = pc;
+    if (!asInitiator) {
+      // Receiver: single RTCPeerConnection back to the initiator
+      const pc = new RTCPeerConnection({ iceServers });
+      pcRef.current = pc;
 
-        pc.onnegotiationneeded = async () => {
-          try {
-            makingOffer.current = true;
-            await pc.setLocalDescription();
-            signalingService.send({
-              type: 'offer',
-              sdp: pc.localDescription?.sdp,
-              roomId: roomIdParam,
-            });
-          } finally {
-            makingOffer.current = false;
-          }
-        };
+      pc.onnegotiationneeded = async () => {
+        try {
+          makingOffer.current = true;
+          await pc.setLocalDescription();
+          signalingService.send({
+            type: 'offer',
+            sdp: pc.localDescription?.sdp,
+            roomId: roomIdParam,
+          });
+        } finally {
+          makingOffer.current = false;
+        }
+      };
 
-        pc.onicecandidate = ({ candidate }) => {
-          if (candidate) {
-            signalingService.send({
-              type: 'ice-candidate',
-              candidate: {
-                candidate: candidate.candidate,
-                sdpMid: candidate.sdpMid,
-                sdpMLineIndex: candidate.sdpMLineIndex,
-              },
-              roomId: roomIdParam,
-            });
-          }
-        };
+      pc.onicecandidate = ({ candidate }) => {
+        if (candidate) {
+          signalingService.send({
+            type: 'ice-candidate',
+            candidate: {
+              candidate: candidate.candidate,
+              sdpMid: candidate.sdpMid,
+              sdpMLineIndex: candidate.sdpMLineIndex,
+            },
+            roomId: roomIdParam,
+          });
+        }
+      };
 
-        pc.onicegatheringstatechange = () => {
-          onLog?.(`ICE gathering state: ${pc.iceGatheringState}`);
-        };
+      pc.onicegatheringstatechange = () => {
+        onLog?.(`ICE gathering state: ${pc.iceGatheringState}`);
+      };
 
-        pc.oniceconnectionstatechange = () => {
-          if (pc.iceConnectionState === 'checking') {
-            if (iceCheckingTimerRef.current) clearTimeout(iceCheckingTimerRef.current);
-            iceCheckingTimerRef.current = window.setTimeout(() => {
-              if (pc.iceConnectionState === 'checking') {
-                onLog?.('ICE connection timed out (30s)');
-                setPeerState('failed');
-                setError({ code: 'ICE_FAILED', message: 'Connection timed out' });
-              }
-            }, 30000);
-          } else {
-            if (iceCheckingTimerRef.current) {
-              clearTimeout(iceCheckingTimerRef.current);
-              iceCheckingTimerRef.current = null;
-            }
-            if (pc.iceConnectionState === 'failed') {
-              onLog?.('ICE connection failed');
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === 'checking') {
+          if (iceCheckingTimerRef.current) clearTimeout(iceCheckingTimerRef.current);
+          iceCheckingTimerRef.current = window.setTimeout(() => {
+            if (pc.iceConnectionState === 'checking') {
+              onLog?.('ICE connection timed out (30s)');
               setPeerState('failed');
-              setError({ code: 'ICE_FAILED', message: 'Connection failed' });
+              setError({ code: 'ICE_FAILED', message: 'Connection timed out' });
             }
+          }, 30000);
+        } else {
+          if (iceCheckingTimerRef.current) {
+            clearTimeout(iceCheckingTimerRef.current);
+            iceCheckingTimerRef.current = null;
           }
-        };
+          if (pc.iceConnectionState === 'failed') {
+            onLog?.('ICE connection failed');
+            setPeerState('failed');
+            setError({ code: 'ICE_FAILED', message: 'Connection failed' });
+          }
+        }
+      };
 
-        pc.onconnectionstatechange = () => {
-          if (pc.connectionState === 'connected') setPeerState('connected');
-          else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') setPeerState('disconnected');
-        };
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'connected') setPeerState('connected');
+        else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') setPeerState('disconnected');
+      };
 
-        pc.ondatachannel = (event) => {
-          event.channel.binaryType = 'arraybuffer';
-          event.channel.bufferedAmountLowThreshold = 256 * 1024;
-          setDataChannel(event.channel);
-          event.channel.onopen = () => {
-            onLog?.('DataChannel open ✓');
-            setPeerState('connected');
-          };
+      pc.ondatachannel = (event) => {
+        event.channel.binaryType = 'arraybuffer';
+        event.channel.bufferedAmountLowThreshold = 256 * 1024;
+        setDataChannel(event.channel);
+        event.channel.onopen = () => {
+          onLog?.('DataChannel open ✓');
+          setPeerState('connected');
         };
-      }
-      // For initiator: connections are created on-demand in handleSignalingMessage
-      // when each receiver's 'join' notification arrives.
-
-    } catch (err: any) {
-      onLog?.(`Error: ${err.message || 'Failed to initialize'}`);
-      setPeerState('failed');
-      setError({ code: 'GENERIC_ERROR', message: err.message || 'Failed to initialize' });
+      };
     }
-  }, [signalingService, setPeerState, setError, setDataChannel, createPeerConnection, onLog]);
+    // For initiator: connections are created on-demand in handleSignalingMessage
+    // when each receiver's 'join' notification arrives.
+
+  }, [signalingService, setPeerState, setError, setDataChannel, onLog]);
 
   const disconnect = useCallback(() => {
     // Close all per-receiver connections
@@ -310,12 +303,5 @@ export function useWebRTC(signalingService: SignalingService, onLog?: (msg: stri
     reset();
   }, [signalingService]);
 
-  const sendMessage = useCallback((data: string | Blob | ArrayBuffer | ArrayBufferView) => {
-    const { dataChannel } = useConnectionStore.getState();
-    if (dataChannel && dataChannel.readyState === 'open') {
-      dataChannel.send(data as any);
-    }
-  }, []);
-
-  return { initConnection, disconnect, sendMessage, handleSignalingMessage };
+  return { initConnection, disconnect, handleSignalingMessage };
 }

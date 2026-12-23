@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Manrope:wght@600;700;800&family=JetBrains+Mono:wght@400&display=swap');
+
 :root {
   /* Colors - Protocol Indigo (Matte Dark) */
   --bg-primary: #131314;
@@ -71,8 +73,6 @@
   --glass-border: rgba(0, 0, 0, 0.06);
   --shadow-ambient: 0 4px 20px rgba(0, 0, 0, 0.08);
 }
-
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Manrope:wght@600;700;800&family=JetBrains+Mono:wght@400&display=swap');
 
 * {
   box-sizing: border-box;

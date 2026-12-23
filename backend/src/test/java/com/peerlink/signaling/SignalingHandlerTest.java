@@ -78,6 +78,7 @@ class SignalingHandlerTest {
     @Test
     void answer_in_OFFERING_state_transitions_to_ANSWERING() throws Exception {
         sessionManager.createRoom("room1", "peer1");
+        sessionManager.joinRoom("room1", "peer2");
         sessionManager.updateRoomState("room1", SignalingState.OFFERING);
         WebSocketSession session2 = mockSession("peer2");
 
@@ -140,6 +141,8 @@ class SignalingHandlerTest {
     void server_sets_peerId_ignoring_client_value() throws Exception {
         sessionManager.createRoom("room1", "peer1");
         WebSocketSession session = mockSession("peer1");
+        sessionManager.joinRoom("room1", "peer2");
+        WebSocketSession receiver = mockSession("peer2");
 
         SignalingMessage msg = new SignalingMessage();
         msg.setType("offer");
@@ -149,5 +152,8 @@ class SignalingHandlerTest {
         handler.handleTextMessage(session, new TextMessage(objectMapper.writeValueAsString(msg)));
 
         assertEquals(SignalingState.OFFERING, sessionManager.getRoom("room1").state);
+        ArgumentCaptor<TextMessage> forwarded = ArgumentCaptor.forClass(TextMessage.class);
+        verify(receiver).sendMessage(forwarded.capture());
+        assertEquals("peer1", objectMapper.readTree(forwarded.getValue().getPayload()).get("peerId").asText());
     }
 }

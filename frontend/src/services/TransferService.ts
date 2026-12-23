@@ -125,9 +125,9 @@ export async function sendFile(file: File, dataChannel: RTCDataChannel, transfer
     abortFlags.delete(resolvedId);
     useTransferStore.getState().completeTransfer();
 
-  } catch (err: any) {
+  } catch (err) {
     abortFlags.delete(resolvedId);
-    useTransferStore.getState().failTransfer(err.message || 'Transfer failed');
+    useTransferStore.getState().failTransfer(err instanceof Error ? err.message : 'Transfer failed');
   }
 }
 
@@ -256,8 +256,8 @@ export async function resumeSendFile(
 
     useTransferStore.getState().completeTransfer();
 
-  } catch (err: any) {
-    useTransferStore.getState().failTransfer(err.message || 'Resume transfer failed');
+  } catch (err) {
+    useTransferStore.getState().failTransfer(err instanceof Error ? err.message : 'Resume transfer failed');
   }
 }
 

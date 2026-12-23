@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { LogEntry } from '../../hooks/useDebugLog';
 import styles from './DebugLog.module.css';
 

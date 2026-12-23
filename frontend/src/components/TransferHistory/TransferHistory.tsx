@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTransferStore } from '../../store/useTransferStore';
 import { deleteTransferSession, getSessionHistory } from '../../services/TransferDatabase';
 import type { TransferSession } from '../../types/transfer';

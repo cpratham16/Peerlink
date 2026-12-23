@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { TransferStatus, TransferDirection, FileMetadata, TransferProgress, TransferSession, TransferItem } from '../types/transfer';
+import type { FileMetadata, TransferProgress, TransferSession, TransferItem } from '../types/transfer';
 import { getPausedTransfers } from '../services/TransferDatabase';
 
 interface TransferStore {
@@ -110,7 +110,6 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
   },
 
   startReceiving: (metadata) => {
-    const state = get();
     // For receivers, they don't enqueue files beforehand. 
     // New metadata means a new active item.
     const newItemId = metadata.transferId || crypto.randomUUID();

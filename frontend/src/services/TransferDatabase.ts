@@ -46,7 +46,7 @@ export async function deleteTransferSession(id: string): Promise<void> {
 
 // --- Chunk Storage Helpers ---
 
-export async function saveChunks(transferId: string, chunks: { index: number; data: Uint8Array }[]): Promise<void> {
+export async function saveChunks(transferId: string, chunks: Omit<StoredChunk, 'transferId'>[]): Promise<void> {
   await db.chunks.bulkPut(
     chunks.map(c => ({ transferId, index: c.index, data: c.data }))
   );

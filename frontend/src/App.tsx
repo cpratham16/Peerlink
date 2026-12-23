@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useConnectionStore } from './store/useConnectionStore';
 import { useTransferStore } from './store/useTransferStore';
 import { useWebRTC } from './hooks/useWebRTC';
@@ -14,14 +14,17 @@ import { useFileTransfer } from './hooks/useFileTransfer';
 import { TransferProgress } from './components/TransferProgress/TransferProgress';
 import { TransferHistory } from './components/TransferHistory/TransferHistory';
 
+import { createRoom, endpoints } from './services/Api';
 import './index.css';
 
 function App() {
-  const { logs, addLog } = useDebugLog();
+  const { addLog } = useDebugLog();
   const store = useConnectionStore();
   const { startTransfer, cancel, transferStatus } = useFileTransfer();
 
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    localStorage.getItem('theme') === 'light' ? 'light' : 'dark'
+  );
   
   // Routing state
   const isReceiveView = window.location.pathname.startsWith('/receive/');
@@ -30,109 +33,75 @@ function App() {
   const signalingService = useMemo(() => new SignalingService(addLog), [addLog]);
   const { initConnection, disconnect, handleSignalingMessage } = useWebRTC(signalingService, addLog);
 
-  // Initialize theme
   useEffect(() => {
-    const saved = localStorage.getItem('theme') as 'light' | 'dark';
-    if (saved) {
-      setTheme(saved);
-      document.documentElement.dataset.theme = saved;
-    } else {
-      // Default to dark for enterprise feel
-      setTheme('dark');
-      document.documentElement.dataset.theme = 'dark';
-    }
-  }, []);
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   const toggleTheme = () => {
     const nextTheme = theme === 'dark' ? 'light' : 'dark';
     setTheme(nextTheme);
-    document.documentElement.dataset.theme = nextTheme;
     localStorage.setItem('theme', nextTheme);
   };
 
-  const handleResume = async (transferId: string, roomId: string) => {
+  const pendingFiles = useRef<File[]>([]);
+
+  useEffect(() => signalingService.onMessage(handleSignalingMessage),
+    [signalingService, handleSignalingMessage]);
+
+  const connectRoom = useCallback(async (roomId: string, initiator: boolean) => {
+    const connection = useConnectionStore.getState();
+    connection.reset();
+    connection.setIsInitiator(initiator);
+    if (!initiator) connection.setRoomId(roomId);
     try {
-      addLog(`Resuming transfer ${transferId} in room ${roomId}...`);
-      
-      const session = useTransferStore.getState().pausedTransfers.find(t => t.id === transferId);
-      if (!session) return;
-
-      await handleJoinRoom(roomId || session.roomId);
-      useTransferStore.getState().resumeTransfer(transferId);
-    } catch (err: any) {
-      addLog(`Resume failed: ${err.message}`);
+      await initConnection(roomId, initiator);
+      await signalingService.connect(endpoints().socket);
+      signalingService.send({ type: 'join', roomId });
+      connection.setRoomId(roomId);
+      return true;
+    } catch {
+      connection.setPeerState('failed');
+      connection.setError({ code: 'GENERIC_ERROR', message: 'Could not connect to the room.' });
+      return false;
     }
-  };
+  }, [initConnection, signalingService]);
 
   useEffect(() => {
-    const unsubscribe = signalingService.onMessage(handleSignalingMessage);
-    return () => unsubscribe();
-  }, [signalingService, handleSignalingMessage]);
-
-  useEffect(() => {
-    if (isReceiveView && urlRoomId && store.peerState === 'idle') {
-      handleJoinRoom(urlRoomId);
+    if (urlRoomId && useConnectionStore.getState().peerState === 'idle') {
+      void connectRoom(urlRoomId, false);
     }
-  }, [isReceiveView, urlRoomId]);
+  }, [urlRoomId, connectRoom]);
 
   const handleCreateRoom = async (files: File[]) => {
+    if (useConnectionStore.getState().peerState === 'connecting') return;
+    pendingFiles.current = files;
+    store.setPeerState('connecting');
+    store.setError(null);
     try {
-      addLog('Creating room via POST /api/rooms...');
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080';
-      const res = await fetch(`${API_URL}/api/rooms`, { method: 'POST' });
-      const data = await res.json();
-      
-      store.reset();
-      store.setRoomId(data.roomId);
-      store.setIsInitiator(true);
-      
-      const wsUrl = import.meta.env.VITE_WS_URL || `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host === 'localhost:5173' ? 'localhost:8080' : window.location.host}/ws/signal`;
-      await signalingService.connect(wsUrl);
-      
-      signalingService.send({ type: 'join', roomId: data.roomId });
-      await initConnection(data.roomId, true);
-      
-      startTransfer(files);
-      addLog(`Selected ${files.length} file(s) for transfer`);
-    } catch (err: any) {
-      addLog(`Failed to create room: ${err.message}`);
+      const roomId = await createRoom();
+      if (await connectRoom(roomId, true)) {
+        startTransfer(files);
+        pendingFiles.current = [];
+      }
+    } catch {
+      store.setPeerState('failed');
+      store.setError({ code: 'GENERIC_ERROR', message: 'Could not create a room.' });
     }
   };
 
-  const handleJoinRoom = async (roomId: string) => {
-    try {
-      addLog(`Joining room: ${roomId}`);
-      
-      store.reset();
-      store.setRoomId(roomId);
-      store.setIsInitiator(false);
-      
-      const wsUrl = import.meta.env.VITE_WS_URL || `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host === 'localhost:5173' ? 'localhost:8080' : window.location.host}/ws/signal`;
-      await signalingService.connect(wsUrl);
-      
-      signalingService.send({ type: 'join', roomId });
-      await initConnection(roomId, false);
-    } catch (err: any) {
-      addLog(`Failed to join room: ${err.message}`);
+  const handleResume = async (transferId: string, roomId: string) => {
+    const session = useTransferStore.getState().pausedTransfers.find(t => t.id === transferId);
+    if (session && await connectRoom(roomId || session.roomId, false)) {
+      useTransferStore.getState().resumeTransfer(transferId);
     }
   };
 
   const handleRetry = () => {
     disconnect();
     if (store.roomId) {
-      const id = store.roomId;
-      const isInitiator = store.isInitiator;
-      addLog('Retrying connection...');
-      
-      const wsUrl = import.meta.env.VITE_WS_URL || `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host === 'localhost:5173' ? 'localhost:8080' : window.location.host}/ws/signal`;
-      store.reset();
-      store.setRoomId(id);
-      store.setIsInitiator(isInitiator);
-      
-      signalingService.connect(wsUrl).then(() => {
-        signalingService.send({ type: 'join', roomId: id });
-        initConnection(id, isInitiator);
-      });
+      void connectRoom(store.roomId, store.isInitiator);
+    } else if (pendingFiles.current.length) {
+      void handleCreateRoom(pendingFiles.current);
     }
   };
 

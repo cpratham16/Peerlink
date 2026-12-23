@@ -1,4 +1,3 @@
-import React from 'react';
 import { useConnectionStore } from '../../store/useConnectionStore';
 import styles from './ErrorPanel.module.css';
 

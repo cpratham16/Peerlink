@@ -28,20 +28,7 @@ export function useFileTransfer() {
     if (!dataChannel) return;
 
     const handler = (event: MessageEvent) => {
-      if (typeof event.data === 'string') {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'nack-report') {
-          // I am the sender, receiver sent me a NACK report
-          const active = useTransferStore.getState().queue.find(i => i.id === msg.transferId);
-          if (active && active.file) {
-            import('../services/TransferService').then((ts) => {
-              ts.resumeSendFile(active.file!, dataChannel, msg.missingRanges, msg.transferId);
-            });
-          }
-          return;
-        }
-      }
-      onDataChannelMessage(event);
+      void onDataChannelMessage(event);
     };
 
     dataChannel.addEventListener('message', handler);

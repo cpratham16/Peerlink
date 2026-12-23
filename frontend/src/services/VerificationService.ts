@@ -1,6 +1,5 @@
 import { createCRC32, createSHA256, type IHasher } from 'hash-wasm';
-import { MerkleTree } from 'merkletreejs';
-import { getChunkTier } from './ChunkingService';
+import type { MerkleTree } from 'merkletreejs';
 import type { ChunkTier } from '../types/transfer';
 import { Buffer } from 'buffer'; // Requires polyfill in Vite if not available natively
 
@@ -28,6 +27,7 @@ export async function computeCRC32(data: ArrayBuffer): Promise<string> {
 
 let sha256Instance: IHasher | null = null;
 export async function buildMerkleTree(hashes: string[]): Promise<MerkleTree> {
+  const { MerkleTree } = await import('merkletreejs');
   if (!sha256Instance) sha256Instance = await createSHA256();
   
   const syncHash = (data: Buffer | string) => {

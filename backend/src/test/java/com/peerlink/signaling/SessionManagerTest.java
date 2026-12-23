@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.time.Instant;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -46,7 +47,9 @@ class SessionManagerTest {
         sessionManager.createRoom("room1", "peer1");
         boolean joined = sessionManager.joinRoom("room1", "peer2");
         assertTrue(joined);
-        assertEquals("peer2", sessionManager.getRoom("room1").receiverPeerId);
+        assertTrue(sessionManager.joinRoom("room1", "peer2"));
+        assertEquals(List.of("peer2"), sessionManager.getRoom("room1").receiverPeerIds);
+        assertEquals("peer1", sessionManager.getRoom("room1").initiatorPeerId);
     }
 
     @Test

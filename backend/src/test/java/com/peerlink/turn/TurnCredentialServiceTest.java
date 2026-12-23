@@ -70,13 +70,30 @@ class TurnCredentialServiceTest {
     }
 
     @Test
-    void returns_stun_only_when_metered_unavailable() {
+    void uses_public_fallback_when_metered_unavailable() {
         when(restTemplate.exchange(anyString(), eq(HttpMethod.GET), isNull(), any(ParameterizedTypeReference.class)))
                 .thenThrow(new RestClientException("Connection refused"));
 
-        IceServersResponse res = service.getCredentials();
-        assertEquals(1, res.getIceServers().size());
-        assertEquals("stun:stun.l.google.com:19302", res.getIceServers().get(0).getUrls());
+        assertPublicFallback(service.getCredentials());
+    }
+
+    @Test
+    void missing_configuration_skips_provider_request() {
+        ReflectionTestUtils.setField(service, "meteredSecretKey", "");
+        assertPublicFallback(service.getCredentials());
+        verifyNoInteractions(restTemplate);
+    }
+
+    private void assertPublicFallback(IceServersResponse response) {
+        var servers = response.getIceServers();
+        assertEquals("stun:stun.l.google.com:19302", servers.getFirst().getUrls());
+        assertTrue(servers.size() > 1);
+        for (var relay : servers.subList(1, servers.size())) {
+            assertTrue(relay.getUrls().startsWith("turn:openrelay.metered.ca:"));
+            assertFalse(relay.getUsername().isBlank());
+            assertFalse(relay.getCredential().isBlank());
+            assertNotEquals("test-secret", relay.getCredential());
+        }
     }
 
     @Test

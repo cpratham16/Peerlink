@@ -42,8 +42,8 @@ public class TurnCredentialService {
 
     public IceServersResponse getCredentials() {
         if (!StringUtils.hasText(meteredDomain) || !StringUtils.hasText(meteredSecretKey)) {
-            logger.warn("Metered credentials not configured - returning STUN only");
-            return getStunOnlyResponse();
+            logger.warn("Metered credentials not configured - using public STUN and TURN fallback");
+            return getFallbackResponse();
         }
 
         if (cachedResponse != null && credentialsExpiry != null) {
@@ -72,13 +72,13 @@ public class TurnCredentialService {
                 return cachedResponse;
             }
         } catch (Exception e) {
-            logger.warn("TURN credentials unavailable - STUN only. Error: {}", e.getMessage());
+            logger.warn("Using public STUN and TURN fallback after {}", e.getClass().getSimpleName());
         }
 
-        return getStunOnlyResponse();
+        return getFallbackResponse();
     }
 
-    private IceServersResponse getStunOnlyResponse() {
+    private IceServersResponse getFallbackResponse() {
         return new IceServersResponse(List.of(
             new IceServersResponse.IceServer(STUN_URL),
             new IceServersResponse.IceServer("turn:openrelay.metered.ca:80", "openrelayproject", "openrelayproject"),
