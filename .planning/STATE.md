@@ -4,7 +4,7 @@ milestone: v1.0
 milestone_name: milestone
 current_phase: 7
 status: hardening
-last_updated: "2026-04-18T00:42:00.000Z"
+last_updated: "2026-12-23"
 progress:
   total_phases: 7
   completed_phases: 6
@@ -15,15 +15,17 @@ progress:
 # PeerLink — Project State
 
 **Version:** v1.0
-**Status:** Ready to plan
+**Status:** M0 and M1 implemented, local checks passed
 **Current Phase:** 7
-**Next Action:** `/gsd-discuss-phase 1` or `/gsd-plan-phase 1`
+**Next action** — [M2 connection and room lifecycle](../docs/IMPLEMENTATION_PLAN.md#m2--stabilize-connection-and-room-lifecycle)
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-04-01)
+See the [audit](../docs/REPOSITORY_AUDIT.md) and [implementation plan](../docs/IMPLEMENTATION_PLAN.md).
 
-**Core value:** Zero-cloud direct transfer — any file, any size, browser to browser, fast and private.
+The clean Windows checkout passed both npm installs, the production build, lint, 8 frontend tests and 23 backend tests. Browser transfer and recovery scenarios remain open. Earlier phase completion reflects implementation history.
+
+**Core value:** Browser-to-browser file transfer without application-server file storage.
 **Current focus:** Phase 07 — hardening-testing-polish
 
 ## Phase Progress
@@ -42,11 +44,12 @@ See: .planning/PROJECT.md (updated 2026-04-01)
 
 - Raw RTCPeerConnection (not simple-peer) — full state machine control
 - Spring Boot raw WebSocket TextWebSocketHandler — clean state machine mapping
-- Dexie.js for IndexedDB — store hashes only, not Blob data
-- 1MB chunk tier requires SCTP fragmentation (Chromium 256KB limit)
-- Metered.ca for TURN (free tier) — server-side ephemeral credentials
+- Dexie stores received bytes and session metadata in IndexedDB.
+- Chunk sizes currently depend on file size and sender browser.
+- TURN may relay encrypted traffic. Public relay fallback is enabled.
+- One sender and one receiver are the v1 test target. Multi-receiver work is preserved.
 
-## Research Artifacts
+## Local research archives
 
 - `.planning/research/STACK.md` — tech stack recommendations
 - `.planning/research/FEATURES.md` — competitive feature analysis

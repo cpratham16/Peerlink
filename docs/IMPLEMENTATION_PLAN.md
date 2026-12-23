@@ -192,7 +192,11 @@ For each result record commit SHA, versions, file sizes, duration, peak memory w
 
 Prioritize from user feedback: previews, batch download, richer history and transfer charts, then PWA/offline shell. Treat multi-receiver broadcast and horizontal signaling scale as separate architecture projects. Keep account systems and server-side file storage out of scope unless product requirements change.
 
-## Next implementation action
+## Progress on 2026-12-23
 
-Begin M0 baseline reconciliation, then M1 build repair. The audit itself changes documentation only; it does not mark any application defect fixed.
+M0 preserved the original working tree locally and imported a source snapshot onto the GitHub documentation history. The original local history and local tooling remain separate. A pattern scan of both new source commits found no matching private keys, common provider tokens or machine paths. Public TURN fallback settings remain in the service. License selection remains with the owner.
+
+M1 restored the TypeScript build, lint and Java tests. It added Vitest coverage, a GitHub Actions workflow and shared endpoint configuration. The local clean clone passed both npm installs, build, lint, 8 frontend tests and 23 backend tests. See the [setup instructions](../README.md).
+
+Continue with M2. The existing receiver collection is preserved. Enforcing a two-peer limit, role checks and reconnect leases remains M2 work. M3 and M4 still need browser delivery and recovery tests.
 

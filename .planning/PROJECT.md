@@ -2,15 +2,15 @@
 
 ## What This Is
 
-PeerLink is a real-time, browser-to-browser P2P file sharing platform built on WebRTC. Users can transfer files of any size directly between browsers — no cloud storage, no upload/download round-trip, no server touching the file data. A lightweight Spring Boot signaling server orchestrates connection establishment via a WebSocket state machine, then steps aside while files flow peer-to-peer with DTLS encryption.
+PeerLink uses a Spring Boot signaling server and WebRTC DataChannels for browser file transfers. TURN may relay encrypted traffic. See [current status](STATE.md) for validation and known limits.
 
 ## Core Value
 
-Zero-cloud direct transfer: any file, any size, browser to browser — fast, private, and free of storage costs.
+Share files without storing them on the signaling server.
 
 ## Requirements
 
-### Validated
+### Historical Phase 6 validation
 
 - [x] Multi-file transfer in a single session (Validated in Phase 06: multi-file-transfer-history)
 
@@ -33,7 +33,7 @@ Zero-cloud direct transfer: any file, any size, browser to browser — fast, pri
 - Server-side file storage — files never touch the server; this is core to the product identity
 - Native mobile app — web-first; PWA-style mobile support via responsive design is acceptable
 - User accounts / authentication for v1 — sessions are ephemeral and link/QR based
-- End-to-end server relay for file data — TURN is only for ICE traversal, not data relay
+- End-to-end server relay for file data — TURN can relay encrypted packets when needed
 - Real-time chat alongside transfer — out of scope for v1
 
 ## Context
@@ -42,7 +42,7 @@ Zero-cloud direct transfer: any file, any size, browser to browser — fast, pri
 - **Signaling state machine**: States prevent race conditions during rapid offer/answer exchanges and enable safe reconnection
 - **Chunking tiers**: Four tiers sized to balance JSON overhead, WebRTC MTU, chunk-event count, and resume granularity
 - **Verification tiers**: SHA-256 whole-file for tiny, CRC32 per chunk for medium, SHA-256 per chunk + Merkle tree for large, Merkle + IndexedDB offset map for huge
-- **IndexedDB for resume**: Receiver-side persistence survives page reload; NACK protocol avoids re-sending already-received chunks
+- **IndexedDB for resume**: Received bytes persist locally. End-to-end reload recovery remains open in M4.
 - **Stitch for UI design**: Frontend design contracts generated via Stitch MCP before coding
 - **Target users**: Developers, teams, and power users who want fast, private, zero-cost file handoffs without cloud overhead
 
@@ -51,7 +51,7 @@ Zero-cloud direct transfer: any file, any size, browser to browser — fast, pri
 - **Tech Stack — Frontend**: React (Vite), vanilla CSS or CSS Modules, Stitch for UI design spec
 - **Tech Stack — Backend**: Spring Boot (Java/Kotlin), WebSocket (STOMP or raw WS), STUN/TURN via Coturn or public STUN
 - **Browser API**: WebRTC DataChannel, IndexedDB, Web Crypto API, File System Access API (where supported)
-- **File Size**: Functionally unlimited — chunking + resume protocol handle arbitrarily large files
+- **File Size**: Browser storage, available memory and save support limit file size. Validate each supported path in M4 and M6.
 - **Security**: DTLS encryption is default WebRTC behavior; no additional TLS overhead needed for data channel
 - **No cloud storage**: Core architectural constraint — signals can touch server, files cannot
 

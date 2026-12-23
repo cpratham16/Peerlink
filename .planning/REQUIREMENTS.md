@@ -1,7 +1,20 @@
 # Requirements: PeerLink
 
 **Defined:** 2026-04-01
-**Core Value:** Zero-cloud direct transfer — any file, any size, browser to browser, fast and private.
+**Core Value:** Browser-to-browser transfers without application-server file storage.
+
+## Phase 7 evidence
+
+The checklist below records historical implementation claims. The [audit](../docs/REPOSITORY_AUDIT.md) reopens the following items for acceptance. The [plan](../docs/IMPLEMENTATION_PLAN.md) defines the release checks.
+
+| Milestone | Open requirements | Evidence still needed |
+| --- | --- | --- |
+| M2 | CONN-02, CONN-04–06 | Room isolation, actual relay behavior, credential expiry and reconnect |
+| M3 | XFER-02–05, VRFY-01–04, MFIL-02–03 | Indexed frames, complete delivery, validation and cancellation across peers |
+| M4 | RESM-01–04 | Reload both sides, recover gaps and save byte-exact output |
+| M5–M6 | UI-01–10, SHAR-01–04 | Browser, accessibility, QR and error recovery checks |
+
+M1 tests cover queue state, control parsing, stored bytes across a database reopen and API configuration. Full browser acceptance remains open.
 
 ## v1 Requirements
 
@@ -78,7 +91,7 @@
 | Server-side file storage | Core architecture — files never touch the server |
 | User accounts / authentication (v1) | Ephemeral session model is the right v1 UX; no login friction |
 | Native mobile app | Web-first; responsive design covers mobile use |
-| End-to-end server relay for file data | TURN is ICE traversal only, never data relay |
+| End-to-end server relay for file data | The signaling application stores no files. TURN may relay encrypted traffic |
 | Real-time chat alongside transfer | Adds complexity; not core to file sharing value |
 | File compression (automatic) | User responsibility; adding it server-side breaks the no-storage model |
 | Multiple concurrent DataChannels per session | Complexity vs benefit; sequential queue is sufficient for v1 |
@@ -132,4 +145,4 @@
 
 ---
 *Requirements defined: 2026-04-01*
-*Last updated: 2026-04-01 after initial definition*
+*Updated 2026-12-23 for M0 and M1*

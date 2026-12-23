@@ -3,7 +3,7 @@
 **Milestone:** v1.0 — Full P2P File Transfer
 **Phases:** 7
 **Requirements:** 36 v1 requirements
-**Coverage:** 100% ✓
+All 36 requirements are mapped to phases. Historical plan completion records describe implementation progress. See [Phase 7 status](STATE.md) for verification.
 
 ---
 
@@ -123,7 +123,10 @@
 
 **Goal:** PeerLink is production-ready — browser compatibility confirmed, security hardened, edge cases handled, performance optimized.
 
-**Plans:**
+[Implementation milestones](../docs/IMPLEMENTATION_PLAN.md) guide the remaining work. M0 preserved the source baseline. M1 restored the build, lint and test suites and added CI. Continue with M2 room lifecycle, M3 delivery, M4 recovery, M5 usability and M6 release validation.
+
+**Release checks**
+
 1. Cross-browser testing matrix (Chrome↔Chrome, Chrome↔Firefox, Chrome↔Safari) — Safari keepalive pings, chunk size compatibility
 2. Security hardening — `bundlePolicy: 'max-bundle'`, `rtcpMuxPolicy: 'require'`, chunk index validation, room ID entropy audit
 3. Error boundary + graceful degradation — all error states have user-facing messages, no raw exceptions exposed
@@ -132,7 +135,7 @@
 
 **Success Criteria:**
 1. Transfer succeeds Chrome↔Firefox and Chrome↔Safari for 100MB test file
-2. No private IPs exposed in ICE candidates when `bundlePolicy: max-bundle` is set
+2. Record candidate exposure in direct and relay modes and document the privacy tradeoffs
 3. All error states show user-facing message (not blank screen or console error)
 4. Lighthouse performance score ≥ 90 on desktop
 5. DataChannel keepalive ping prevents Safari idle disconnect over 60s session
@@ -150,4 +153,4 @@
 
 ---
 *Roadmap created: 2026-04-01*
-*Last updated: 2026-04-01 after initial creation*
+*Updated 2026-12-23 for M0 and M1*
