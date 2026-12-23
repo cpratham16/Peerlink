@@ -2,7 +2,7 @@
 
 PeerLink transfers files between browsers. A Spring Boot server creates rooms and exchanges WebRTC signaling messages. The React client sends file bytes over a WebRTC DataChannel. TURN servers may relay encrypted traffic. Received chunks and history can persist in the receiving browser's IndexedDB.
 
-Phase 7 supports one sender and one receiver. A dropped signaling socket can reconnect while the file channel stays open. See [room access and reconnect behavior](docs/SIGNALING.md). A broken file channel can still interrupt the current file. Check the received file before discarding the original. Delivery acknowledgments, durable file resume and large-file validation remain open.
+Phase 7 supports one sender and one receiver. A dropped signaling socket can reconnect while the file channel stays open. See [room access and reconnect behavior](docs/SIGNALING.md). The sender advances after the receiver verifies and acknowledges a file or the current item fails or is cancelled. Both tabs must run [transfer protocol v1](docs/TRANSFER_PROTOCOL.md). A confirmation means the receiver has a verified browser copy. Use **Save** in Session History to write it to disk. Automatic download is attempted for files below 100 MiB. Delete stored copies to reclaim browser space. Keep the original until you have checked the saved file. Durable recovery after reload remains open.
 
 ## Run locally
 

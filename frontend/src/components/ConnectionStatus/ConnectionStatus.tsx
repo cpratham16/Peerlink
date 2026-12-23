@@ -2,7 +2,7 @@ import { useConnectionStore } from '../../store/useConnectionStore';
 import styles from './ConnectionStatus.module.css';
 
 export function ConnectionStatus() {
-  const { peerState, roomId, isInitiator, dataChannel, fallback, signalingOnline } = useConnectionStore();
+  const { peerState, roomId, isInitiator, transfer, fallback, signalingOnline } = useConnectionStore();
 
   const getStatusProps = () => {
     switch (peerState) {
@@ -48,11 +48,11 @@ export function ConnectionStatus() {
       <div className={styles.details}>
         <div className={styles.detailRow}>
           <span className={styles.detailLabel}>Encryption</span>
-          <span className={styles.detailValue} style={{ color: 'var(--status-connected)' }}>{dataChannel?.readyState === 'open' ? 'DTLS Active' : 'Pending'}</span>
+          <span className={styles.detailValue} style={{ color: 'var(--status-connected)' }}>{transfer ? 'DTLS Active' : 'Pending'}</span>
         </div>
         <div className={styles.detailRow}>
           <span className={styles.detailLabel}>Network</span>
-          <span className={styles.detailValue}>{dataChannel?.readyState === 'open' ? 'Channel open' : signalingOnline ? 'Signaling' : 'Offline'}</span>
+          <span className={styles.detailValue}>{transfer ? 'Channel open' : signalingOnline ? 'Signaling' : 'Offline'}</span>
         </div>
         {roomId && <div className={styles.detailRow}>
           <span className={styles.detailLabel}>Relay config</span>

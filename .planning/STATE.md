@@ -15,15 +15,15 @@ progress:
 # PeerLink — Project State
 
 **Version:** v1.0
-**Status:** M2 connection lifecycle implemented
+**Status:** M3 transfer protocol implemented
 **Current Phase:** 7
-**Next action** — [M3 delivery acknowledgments and cancellation](../docs/IMPLEMENTATION_PLAN.md#m3--make-transfer-delivery-transactional)
+**Next action** — [M4 durable resume and saving](../docs/IMPLEMENTATION_PLAN.md#m4--finish-durable-resume-and-saving)
 
 ## Project Reference
 
 See the [audit](../docs/REPOSITORY_AUDIT.md) and [implementation plan](../docs/IMPLEMENTATION_PLAN.md).
 
-The M1 clean Windows checkout passed both npm installs, the production build, lint, 8 frontend tests and 23 backend tests. Browser transfer and recovery scenarios remain open. Earlier phase completion reflects implementation history.
+M3 local validation passed the production build, lint, 33 frontend tests, 22 backend tests and nine standard Chrome scenarios. The optional boundary suite checked nine additional files over loopback WebRTC with a test writer. The 1 GiB group ran before the last save-capability guard and receipt replay changes. Live TURN, other browsers, physical devices and actual native picker writes still need release testing.
 
 **Core value:** Browser-to-browser file transfer without application-server file storage.
 **Current focus:** Phase 07 — hardening-testing-polish
@@ -45,7 +45,7 @@ The M1 clean Windows checkout passed both npm installs, the production build, li
 - Raw RTCPeerConnection (not simple-peer) — full state machine control
 - Spring Boot raw WebSocket TextWebSocketHandler — clean state machine mapping
 - Dexie stores received bytes and session metadata in IndexedDB.
-- Chunk sizes currently depend on file size and sender browser.
+- Both peers negotiate a chunk size that fits the channel. See [transfer protocol v1](../docs/TRANSFER_PROTOCOL.md).
 - TURN may relay encrypted traffic. Public relay fallback is enabled.
 - M2 enforces one sender and one receiver per room. See [signaling](../docs/SIGNALING.md).
 

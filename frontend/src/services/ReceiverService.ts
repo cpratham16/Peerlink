@@ -1,467 +1,295 @@
+import type { Control, FileMetadata, Receipt, StoredChunk, TransferSession } from '../types/transfer';
 import { useTransferStore } from '../store/useTransferStore';
-import { useConnectionStore } from '../store/useConnectionStore';
-import type { FileMetadata, TransferMessage, TransferComplete, TransferSession, NackRange } from '../types/transfer';
-import { resumeSendFile } from './TransferService';
 import { getChunkTier } from './ChunkingService';
-import { getVerificationMode, computeCRC32, computeSHA256, buildMerkleTree } from './VerificationService';
-import type { VerificationMode } from './VerificationService';
+import { FileCheck } from './VerificationService';
 import {
-  createTransferSession,
-  saveChunks,
-  updateTransferSession,
-  getMissingRanges,
-  cleanupCompletedTransfer,
-  getChunk,
-  getReceivedIndices,
-  db,
+  createTransferSession, deleteTransferSession, getTransferSession, getReceivedIndices,
+  getMissingRanges, saveChunks, updateTransferSession, db,
 } from './TransferDatabase';
+import {
+  check, control, HEADER, lengthAt, negotiate, parseControl, parseFrame, TIMEOUT,
+  validateReceipt, windowSize,
+} from './TransferProtocol';
 
-// Internal state for the current receive session
-// chunks[] is ONLY populated for tiny/medium files (<100MB) — large/huge assemble from IndexedDB
-let chunks: Uint8Array<ArrayBuffer>[] = [];
-let metadata: FileMetadata | null = null;
-let bytesReceived = 0;
+const picker = globalThis as typeof globalThis & {
+  showSaveFilePicker?(options: { suggestedName: string }): Promise<FileSystemFileHandle>;
+};
+const BLOB_LIMIT = 256 * 1024 * 1024;
+const store = useTransferStore.getState;
+type Packet = ReturnType<typeof parseFrame>;
 
-// IndexedDB persistence state
-let currentTransferId: string | null = null;
-let chunkBuffer: { index: number; data: Uint8Array<ArrayBuffer> }[] = [];
-let bufferBytes = 0;
-const FLUSH_THRESHOLD = 5 * 1024 * 1024; // 5MB
-let chunkIndex = 0;
+class Intake {
+  meta: FileMetadata;
+  controller = new AbortController();
+  pending = 0;
+  received = new Set<number>();
+  batch: Omit<StoredChunk, 'transferId'>[] = [];
+  count = 0;
+  bytes = 0;
+  ownsRecord = false;
+  ready = false;
+  priorReceipt?: string;
+  ending = false;
+  timer?: ReturnType<typeof setTimeout>;
 
-// F-3: Track chunk indices that failed to persist to IndexedDB.
-// These MUST be included in NACK reports so they get re-requested on resume,
-// even though the receiver "saw" them — they were never durably stored.
-const flushFailedIndices: Set<number> = new Set();
-
-export async function resetReceiver(): Promise<void> {
-  if (currentTransferId && chunkBuffer.length > 0) {
-    await flushBuffer();
+  constructor(meta: FileMetadata) {
+    this.meta = meta;
   }
-  chunks = [];
-  metadata = null;
-  bytesReceived = 0;
-  currentTransferId = null;
-  chunkBuffer = [];
-  bufferBytes = 0;
-  chunkIndex = 0;
-  flushFailedIndices.clear();
-}
 
-export async function onDataChannelMessage(event: MessageEvent): Promise<void> {
-  try {
-    if (typeof event.data === 'string') {
-      await handleControlMessage(event.data);
-    } else if (event.data instanceof ArrayBuffer) {
-      // F-3: now awaited so flush failures are tracked before the next chunk arrives
-      await handleBinaryChunk(event.data);
-    }
-  } catch (err) {
-    useTransferStore.getState().failTransfer(err instanceof Error ? err.message : 'Receive error');
+  async flush() {
+    if (!this.batch.length) return;
+    await saveChunks(this.meta.transferId, this.batch);
+    this.batch = [];
   }
 }
 
-async function handleControlMessage(data: string): Promise<void> {
-  const msg = JSON.parse(data) as TransferMessage;
+export class Receiver {
+  private channel: RTCDataChannel;
+  private roomId: string;
+  private limit: () => number;
+  private active?: Intake;
+  private tail: Promise<void>;
+  private closed = false;
 
-  if (msg.type === 'nack-report') {
-    const { dataChannel, roomId } = useConnectionStore.getState();
-    const { queue, activeTransferId } = useTransferStore.getState();
-    const active = queue.find(item => item.id === activeTransferId);
-    if (!active?.file || active.id !== msg.transferId || msg.roomId !== roomId ||
-        dataChannel?.readyState !== 'open' || active.metadata?.totalChunks !== msg.totalChunks ||
-        !Number.isSafeInteger(msg.totalChunks) || !Array.isArray(msg.missingRanges)) return;
-    let lastIndex = -1;
-    for (const range of msg.missingRanges) {
-      if (!range || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
-          range.start <= lastIndex || range.end < range.start || range.end >= msg.totalChunks) return;
-      lastIndex = range.end;
-    }
-    await resumeSendFile(active.file, dataChannel, msg.missingRanges, active.id);
-  } else if (msg.type === 'file-metadata') {
-    if (!Number.isSafeInteger(msg.fileSize) || msg.fileSize < 0 ||
-        !Number.isSafeInteger(msg.chunkSize) || msg.chunkSize <= 0 ||
-        msg.totalChunks !== Math.ceil(msg.fileSize / msg.chunkSize) ||
-        typeof msg.fileName !== 'string' || !msg.fileName || typeof msg.fileType !== 'string' ||
-        (msg.transferId !== undefined && typeof msg.transferId !== 'string')) {
-      throw new Error('Invalid file metadata');
-    }
-    await resetReceiver();
+  constructor(channel: RTCDataChannel, roomId: string, limit: () => number, previous = Promise.resolve()) {
+    this.channel = channel;
+    this.roomId = roomId;
+    this.limit = limit;
+    this.tail = previous;
+  }
 
-    metadata = msg;
-    chunks = [];
-    bytesReceived = 0;
-    chunkIndex = 0;
-    chunkBuffer = [];
-    bufferBytes = 0;
-    flushFailedIndices.clear();
-
-    currentTransferId = msg.transferId || crypto.randomUUID();
-
-    const session: TransferSession = {
-      id: currentTransferId,
-      roomId: useConnectionStore.getState().roomId || '',
-      fileName: msg.fileName,
-      fileSize: msg.fileSize,
-      fileType: msg.fileType,
-      chunkSize: msg.chunkSize,
-      totalChunks: msg.totalChunks,
-      receivedChunks: 0,
-      status: 'transferring',
-      direction: 'receive',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    await createTransferSession(session);
-
-    useTransferStore.getState().startReceiving(metadata);
-
-  } else if (msg.type === 'transfer-complete') {
-    await flushBuffer();
-    await assembleAndDownload(msg as TransferComplete);
-
-  } else if (msg.type === 'resume-init') {
-    currentTransferId = msg.transferId;
-
-    const session = await db.transfers.get(msg.transferId);
-    const totalChunks = session?.totalChunks ?? Math.ceil(msg.fileSize / (session?.chunkSize ?? 1024 * 1024));
-
-    // F-3: Use getFullMissingRanges so flush-failed indices are included in the NACK
-    const missingRanges = await getFullMissingRanges(msg.transferId, totalChunks);
-
-    const store = useTransferStore.getState();
-    const dc = useConnectionStore.getState().dataChannel;
-
-    if (dc && dc.readyState === 'open') {
-      const nackMsg: TransferMessage = {
-        type: 'nack-report',
-        transferId: msg.transferId,
-        roomId: msg.roomId,
-        missingRanges,
-        totalChunks,
-      };
-      dc.send(JSON.stringify(nackMsg));
-      store.resumeTransfer(msg.transferId);
-
-      if (session) {
-        metadata = {
-          type: 'file-metadata',
-          fileName: session.fileName,
-          fileSize: session.fileSize,
-          fileType: session.fileType,
-          chunkSize: session.chunkSize,
-          totalChunks: session.totalChunks,
-          transferId: session.id,
-        };
+  receive(data: unknown) {
+    if (this.closed) return;
+    try {
+      const packet = typeof data === 'string' ? parseControl(data, this.limit())
+        : parseFrame(data as ArrayBuffer, this.limit());
+      const job = this.active;
+      if ('type' in packet && (packet.type === 'file-metadata' || packet.type === 'resume-init')) {
+        if (job) {
+          if (packet.transferId === job.meta.transferId) this.stop(job, 'failed');
+          else this.notify(packet.transferId, 'error');
+          return;
+        }
+        try {
+          const next = new Intake(negotiate(packet, this.limit()));
+          this.active = next;
+          this.enqueue(next, () => this.begin(next));
+        } catch { this.notify(packet.transferId, 'error'); }
+        return;
       }
-    }
-
-  } else if (msg.type === 'resume-ready') {
-    useTransferStore.getState().resumeTransfer(msg.transferId);
-  }
-}
-
-// F-3: Made async — awaits each IndexedDB flush so failures are caught before continuing.
-// For tiny/medium tiers, chunks are also stored in the in-memory array for fast assembly.
-// For large/huge tiers, chunks are written to IndexedDB ONLY (avoids OOM for big files).
-async function handleBinaryChunk(data: ArrayBuffer): Promise<void> {
-  if (!metadata) {
-    console.warn('Received binary data before file-metadata');
-    return;
-  }
-
-  const chunk = new Uint8Array(data);
-  const tier = getChunkTier(metadata.fileSize);
-
-  // Only keep in-memory for tiny/medium (<100MB) — large/huge assembled from IndexedDB (F-2)
-  if (tier === 'tiny' || tier === 'medium') {
-    chunks.push(chunk);
-  }
-
-  bytesReceived += data.byteLength;
-  chunkBuffer.push({ index: chunkIndex, data: chunk });
-  bufferBytes += data.byteLength;
-  chunkIndex++;
-
-  // F-3: Await flush so errors are surfaced before we clear the buffer
-  if (bufferBytes >= FLUSH_THRESHOLD) {
-    await flushBuffer();
-  }
-
-  useTransferStore.getState().updateProgress(bytesReceived, chunkIndex);
-}
-
-// F-3: Now tracks failed indices instead of silently swallowing errors.
-async function flushBuffer(): Promise<void> {
-  if (!currentTransferId || chunkBuffer.length === 0) return;
-
-  const toFlush = [...chunkBuffer];
-  chunkBuffer = [];
-  bufferBytes = 0;
-
-  try {
-    await saveChunks(currentTransferId, toFlush);
-  } catch (err) {
-    if (err instanceof Error && err.name === 'QuotaExceededError') {
-      // Storage full — track which indices failed so NACK correctly requests them on resume
-      toFlush.forEach(c => flushFailedIndices.add(c.index));
-      console.warn(
-        `[ReceiverService] IndexedDB quota exceeded — ${toFlush.length} chunks not persisted.`,
-        `These will be re-requested via NACK on resume. Total pending: ${flushFailedIndices.size}`
-      );
-    } else {
-      // Unknown error — also track as failed to be safe
-      toFlush.forEach(c => flushFailedIndices.add(c.index));
-      console.error('[ReceiverService] Failed to flush chunks to IndexedDB:', err);
-    }
-  }
-}
-
-// F-3: NACK helper that subtracts flush-failed indices from the "received" set
-// before computing missing ranges, ensuring they are re-requested on resume.
-async function getFullMissingRanges(transferId: string, totalChunks: number): Promise<NackRange[]> {
-  if (flushFailedIndices.size === 0) {
-    return getMissingRanges(transferId, totalChunks);
-  }
-
-  // Remove flush-failed indices from the DB-confirmed received set
-  const received = await getReceivedIndices(transferId);
-  flushFailedIndices.forEach(i => received.delete(i));
-
-  return computeMissingRangesFromSet(received, totalChunks);
-}
-
-function computeMissingRangesFromSet(received: Set<number>, totalChunks: number): NackRange[] {
-  const ranges: NackRange[] = [];
-  let rangeStart: number | null = null;
-
-  for (let i = 0; i < totalChunks; i++) {
-    if (!received.has(i)) {
-      if (rangeStart === null) rangeStart = i;
-    } else {
-      if (rangeStart !== null) {
-        ranges.push({ start: rangeStart, end: i - 1 });
-        rangeStart = null;
+      if (!job || packet.transferId !== job.meta.transferId) return;
+      if ('type' in packet && packet.type === 'cancel') return this.stop(job, 'cancelled', false);
+      if ('type' in packet && packet.type === 'error') return this.stop(job, 'failed', false);
+      check(job.ready && !job.ending, 'Data outside transfer window');
+      if ('raw' in packet) {
+        check(packet.raw.byteLength === HEADER + lengthAt(job.meta, packet.index), 'Invalid payload length');
+        check(job.pending < windowSize(job.meta.chunkSize), 'Receive queue full');
+        job.pending++;
+        this.enqueue(job, async () => {
+          await this.chunk(job, packet);
+          job.pending--;
+        });
+      } else {
+        check(packet.type === 'transfer-complete');
+        validateReceipt(job.meta, packet);
+        job.ending = true;
+        this.enqueue(job, () => this.complete(job, packet));
       }
+    } catch (error) {
+      if (this.active) this.stop(this.active, 'failed', true, error);
     }
   }
-  if (rangeStart !== null) {
-    ranges.push({ start: rangeStart, end: totalChunks - 1 });
-  }
-  return ranges;
-}
 
-// --- Assembly Dispatcher ---
-
-async function assembleAndDownload(completeMsg: TransferComplete): Promise<void> {
-  if (!metadata) {
-    useTransferStore.getState().failTransfer('No file metadata for assembly');
-    return;
+  cancel(id: string) {
+    if (this.active?.meta.transferId === id) this.stop(this.active, 'cancelled');
   }
 
-  try {
-    useTransferStore.getState().setVerificationStatus('verifying');
+  close() {
+    this.closed = true;
+    if (this.active) this.stop(this.active, 'paused', false);
+    return this.tail;
+  }
 
-    const tier = getChunkTier(completeMsg.fileSize);
-    const mode = getVerificationMode(tier);
+  private notify(transferId: string, type: 'cancel' | 'error') {
+    try { this.send({ version: 1, transferId, type }); } catch { /* Already closed. */ }
+  }
 
-    // F-2: Route by tier — large/huge stream from IndexedDB to avoid OOM
-    if ((tier === 'large' || tier === 'huge') && currentTransferId) {
-      await streamAssembly(currentTransferId, metadata, completeMsg, mode);
+  private send(message: Control) {
+    control(this.channel, this.limit(), message);
+  }
+
+  private enqueue(job: Intake, work: () => Promise<void>) {
+    clearTimeout(job.timer);
+    job.timer = setTimeout(() => this.stop(job, 'failed', true, new Error('Transfer timed out')), TIMEOUT);
+    this.tail = this.tail.then(async () => {
+      if (job.controller.signal.aborted) return;
+      try { await work(); } catch (error) { this.stop(job, 'failed', true, error); }
+    });
+  }
+
+  private stop(job: Intake, status: 'paused' | 'cancelled' | 'failed', notify = true, cause?: unknown) {
+    if (this.active !== job) return;
+    this.active = undefined;
+    clearTimeout(job.timer);
+    job.controller.abort();
+    const id = job.meta.transferId;
+    if (notify) this.notify(id, status === 'cancelled' ? 'cancel' : 'error');
+    // New offers may already be in flight. Their initialization waits for cleanup.
+    this.tail = this.tail.then(async () => {
+      try {
+        if (job.ownsRecord) {
+          if (status === 'paused') {
+            await job.flush();
+            await updateTransferSession(id, { status });
+          } else await deleteTransferSession(id);
+        }
+        store().finish(id, status, status === 'failed'
+          ? (cause instanceof Error ? cause.message : 'Peer stopped the transfer') : undefined);
+      } catch {
+        store().finish(id, 'failed', 'Unable to update interrupted transfer');
+      }
+    });
+  }
+
+  private async begin(job: Intake) {
+    const meta = job.meta;
+    const { transferId: id, fileName, fileType, fileSize, totalChunks, chunkSize } = meta;
+    const signal = job.controller.signal;
+    const previous = await getTransferSession(id);
+    signal.throwIfAborted();
+    const existing = store().queue.find(item => item.id === id);
+    check(!existing || (meta.type === 'resume-init' && ['paused', 'completed'].includes(existing.status)),
+      'Repeated transfer ID');
+    if (previous) {
+      check(meta.type === 'resume-init' && previous.roomId === this.roomId && previous.direction === 'receive'
+        && previous.fileName === fileName && previous.fileSize === fileSize && previous.fileType === fileType
+        && previous.chunkSize === chunkSize && previous.totalChunks === totalChunks
+        && (previous.status === 'paused' || (previous.status === 'completed' && previous.rootHash)),
+      'Transfer already exists or cannot be resumed');
+    }
+    // If the channel died after commit but before the receipt arrived, the
+    // sender can ask again. Never replace, re-download or discard that copy.
+    if (previous?.status === 'completed') job.priorReceipt = previous.rootHash;
+    if (!job.priorReceipt) store().begin(meta, 'receive');
+    check(fileSize <= BLOB_LIMIT || typeof picker.showSaveFilePicker === 'function',
+      'Receiving files above 256 MiB requires a browser with file system access');
+    if (previous) {
+      if (!job.priorReceipt) {
+        await updateTransferSession(id, { status: 'transferring' });
+        job.ownsRecord = true;
+      }
+      job.received = await getReceivedIndices(id);
+      for (const index of job.received) job.bytes += lengthAt(meta, index);
+      if (job.priorReceipt) check(job.received.size === totalChunks, 'Stored copy is incomplete');
+      else store().progress(id, job.bytes, job.received.size);
     } else {
-      await inMemoryAssembly(metadata, completeMsg, mode);
+      await createTransferSession({
+        id, fileName, fileType, fileSize, chunkSize, totalChunks, roomId: this.roomId, direction: 'receive',
+        status: 'transferring', receivedChunks: 0, createdAt: Date.now(), updatedAt: Date.now(),
+      });
+      job.ownsRecord = true;
     }
-  } catch (err) {
-    useTransferStore.getState().failTransfer(err instanceof Error ? err.message : 'File assembly failed');
+    const missing = previous ? await getMissingRanges(id, totalChunks)
+      : totalChunks ? [{ start: 0, end: totalChunks - 1 }] : [];
+    signal.throwIfAborted();
+    check(missing.length <= 512, 'Too many gaps to resume');
+    job.ready = true;
+    this.send({ type: 'ready', version: 1, transferId: id, chunkSize, missing });
   }
-}
 
-// --- In-Memory Assembly (tiny / medium — <100MB) ---
-
-async function inMemoryAssembly(
-  meta: FileMetadata,
-  completeMsg: TransferComplete,
-  mode: VerificationMode
-): Promise<void> {
-  // F-1: Default is unverified — requires explicit hash match to become 'verified'
-  let isValid = false;
-  let verificationStatus: 'verified' | 'unverified' | 'mismatch' = 'unverified';
-
-  if (mode === 'full-file' && completeMsg.rootHash) {
-    const merged = new Uint8Array(completeMsg.fileSize);
-    let ptr = 0;
-    for (const c of chunks) { merged.set(c, ptr); ptr += c.byteLength; }
-    const hash = await computeSHA256(merged.buffer);
-    isValid = (hash === completeMsg.rootHash);
-    verificationStatus = isValid ? 'verified' : 'mismatch';
-
-  } else if (mode === 'crc32-per-chunk' && completeMsg.chunkHashes) {
-    isValid = true;
-    for (let i = 0; i < chunks.length; i++) {
-      const h = await computeCRC32(chunks[i].buffer);
-      if (h !== completeMsg.chunkHashes[i]) { isValid = false; break; }
+  private async chunk(job: Intake, { index, raw }: Packet) {
+    const { transferId, chunkSize } = job.meta;
+    check(!job.received.has(index), 'Duplicate chunk');
+    const data = new Uint8Array(raw.slice(HEADER));
+    job.batch.push({ index, data });
+    job.received.add(index);
+    job.bytes += data.byteLength;
+    if (++job.count % windowSize(chunkSize) === 0) {
+      await job.flush();
+      job.controller.signal.throwIfAborted();
+      this.send({ version: 1, type: 'stored', transferId, count: job.count });
     }
-    verificationStatus = isValid ? 'verified' : 'mismatch';
-
-  } else {
-    // F-1: No hashes provided by sender — allow download but be honest about it
-    isValid = true;
-    verificationStatus = 'unverified';
+    store().progress(transferId, job.bytes, job.received.size);
   }
 
-  if (!isValid) {
-    useTransferStore.getState().setVerificationStatus('mismatch');
-    useTransferStore.getState().failTransfer('Checksum mismatch: File integrity compromised');
-    return;
-  }
-
-  useTransferStore.getState().setVerificationStatus(verificationStatus);
-
-  const blob = new Blob(chunks, { type: meta.fileType || 'application/octet-stream' });
-  triggerBlobDownload(blob, meta.fileName);
-
-  if (currentTransferId) {
-    await cleanupCompletedTransfer(currentTransferId);
-    currentTransferId = null;
-  }
-  chunks = [];
-  bytesReceived = 0;
-  useTransferStore.getState().completeTransfer();
-}
-
-// --- Streaming Assembly (large / huge — ≥100MB) ---
-// Reads chunk-by-chunk from IndexedDB — O(chunkSize) memory, not O(fileSize).
-
-async function streamAssembly(
-  transferId: string,
-  meta: FileMetadata,
-  completeMsg: TransferComplete,
-  mode: VerificationMode
-): Promise<void> {
-  // F-1: Verify by streaming chunks from DB — no full in-memory load needed
-  let isValid = false;
-  let verificationStatus: 'verified' | 'unverified' | 'mismatch' = 'unverified';
-
-  if (mode === 'merkle-sha256' && completeMsg.rootHash) {
-    const localHashes: string[] = [];
-    for (let i = 0; i < meta.totalChunks; i++) {
-      const record = await getChunk(transferId, i);
-      if (!record) throw new Error(`Missing chunk ${i} during verification`);
-      localHashes.push(await computeSHA256(record.data.buffer));
+  private async complete(job: Intake, receipt: Receipt) {
+    const { transferId: id, totalChunks, fileSize, fileName, fileType } = job.meta;
+    const signal = job.controller.signal;
+    check(job.received.size === totalChunks && job.bytes === fileSize, 'Incomplete file');
+    if (job.priorReceipt) {
+      check(job.priorReceipt === receipt.rootHash, 'Previous confirmation differs');
+      this.acknowledge(job, job.priorReceipt);
+      return;
     }
-    const tree = await buildMerkleTree(localHashes);
-    isValid = (tree.getRoot().toString('hex') === completeMsg.rootHash);
-    verificationStatus = isValid ? 'verified' : 'mismatch';
-
-  } else {
-    // F-1: No hash provided for large file — honest unverified state
-    isValid = true;
-    verificationStatus = 'unverified';
-  }
-
-  if (!isValid) {
-    useTransferStore.getState().setVerificationStatus('mismatch');
-    useTransferStore.getState().failTransfer('Checksum mismatch: File integrity compromised');
-    return;
-  }
-
-  useTransferStore.getState().setVerificationStatus(verificationStatus);
-
-  // F-2: Stream to disk chunk-by-chunk
-  const picker: Window & {
-    showSaveFilePicker?(options: { suggestedName: string }): Promise<FileSystemFileHandle>;
-  } = window;
-  if (picker.showSaveFilePicker) {
-    const handle = await picker.showSaveFilePicker({ suggestedName: meta.fileName });
-    await streamToFilesystem(transferId, handle, meta.totalChunks);
-  } else {
-    // Fallback: collect from IndexedDB into Blob (memory-bounded by available RAM)
-    await streamToBlob(transferId, meta.fileName, meta.fileType, meta.totalChunks);
-  }
-
-  await cleanupCompletedTransfer(transferId);
-  currentTransferId = null;
-  chunks = [];
-  bytesReceived = 0;
-  useTransferStore.getState().completeTransfer();
-}
-
-// F-2: O(chunkSize) memory — each chunk is written to disk then released
-async function streamToFilesystem(
-  transferId: string,
-  fileHandle: FileSystemFileHandle,
-  totalChunks: number
-): Promise<void> {
-  const writable = await fileHandle.createWritable();
-  try {
-    for (let i = 0; i < totalChunks; i++) {
-      const record = await getChunk(transferId, i);
-      if (!record) throw new Error(`Missing chunk ${i} during streaming assembly`);
-      await writable.write(record.data);
+    store().completing(id);
+    await job.flush();
+    const integrity = new FileCheck(getChunkTier(fileSize));
+    const parts: BlobPart[] = [];
+    const autoDownload = fileSize < 100 * 1024 * 1024;
+    for await (const bytes of storedBytes(job.meta, signal)) {
+      await integrity.add(bytes.buffer);
+      if (autoDownload) parts.push(bytes);
     }
-    await writable.close();
-  } catch (err) {
-    await writable.abort();
-    throw err;
+    signal.throwIfAborted();
+    const rootHash = await integrity.finish();
+    signal.throwIfAborted();
+    check(rootHash === receipt.rootHash, 'Checksum mismatch');
+    await updateTransferSession(id, { status: 'completed', rootHash });
+    signal.throwIfAborted();
+    if (autoDownload) download(new Blob(parts, { type: fileType }), fileName);
+    this.acknowledge(job, rootHash);
+    store().finish(id, 'completed');
+  }
+
+  private acknowledge(job: Intake, rootHash: string) {
+    const { transferId: id, fileSize, totalChunks } = job.meta;
+    this.send({ type: 'ack', version: 1, transferId: id, fileSize, totalChunks, rootHash });
+    clearTimeout(job.timer);
+    this.active = undefined;
   }
 }
 
-// F-2: Fallback for browsers without File System Access API
-// Still materialises a Blob — unavoidable without native stream-to-download support
-async function streamToBlob(
-  transferId: string,
-  fileName: string,
-  fileType: string,
-  totalChunks: number
-): Promise<void> {
-  const blobParts: BlobPart[] = [];
-  for (let i = 0; i < totalChunks; i++) {
-    const record = await getChunk(transferId, i);
-    if (!record) throw new Error(`Missing chunk ${i} during blob assembly`);
-    blobParts.push(record.data);
+// Read back committed bytes by logical index, with at most one window per query.
+async function* storedBytes(meta: FileMetadata, signal?: AbortSignal) {
+  const width = windowSize(meta.chunkSize);
+  for (let i = 0; i < meta.totalChunks; i += width) {
+    signal?.throwIfAborted();
+    const keys: [string, number][] = Array.from({ length: Math.min(width, meta.totalChunks - i) },
+      (_, j) => [meta.transferId, i + j]);
+    const records = await db.chunks.bulkGet(keys);
+    for (const [j, record] of records.entries()) {
+      signal?.throwIfAborted();
+      check(record && record.data.byteLength === lengthAt(meta, i + j), 'Missing or truncated stored chunk');
+      yield record.data;
+    }
   }
-  const blob = new Blob(blobParts, { type: fileType || 'application/octet-stream' });
-  triggerBlobDownload(blob, fileName);
 }
 
-function triggerBlobDownload(blob: Blob, fileName: string): void {
+function download(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = fileName;
-  anchor.style.display = 'none';
-  document.body.appendChild(anchor);
   anchor.click();
-  setTimeout(() => {
-    document.body.removeChild(anchor);
-    URL.revokeObjectURL(url);
-  }, 100);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-// --- Resume Support ---
-
-export async function pauseCurrentTransfer(): Promise<void> {
-  await flushBuffer();
-  if (currentTransferId) {
-    await updateTransferSession(currentTransferId, { status: 'paused' });
-    useTransferStore.getState().pauseTransfer();
+export async function saveFile(session: TransferSession) {
+  const meta: FileMetadata = { ...session, transferId: session.id, type: 'file-metadata', version: 1 };
+  if (picker.showSaveFilePicker) {
+    const handle = await picker.showSaveFilePicker({ suggestedName: meta.fileName });
+    const stream = await handle.createWritable();
+    try {
+      for await (const bytes of storedBytes(meta)) await stream.write(bytes);
+      await stream.close();
+    } catch (error) {
+      await stream.abort();
+      throw error;
+    }
+  } else {
+    check(meta.fileSize <= BLOB_LIMIT, 'Use a browser with file system access for files over 256 MiB');
+    const parts: BlobPart[] = [];
+    for await (const bytes of storedBytes(meta)) parts.push(bytes);
+    download(new Blob(parts, { type: meta.fileType }), meta.fileName);
   }
-}
-
-export async function generateNackList(transferId: string, totalChunks: number): Promise<NackRange[]> {
-  return getFullMissingRanges(transferId, totalChunks);
-}
-
-export function getCurrentTransferId(): string | null {
-  return currentTransferId;
-}
-
-export function getReceiverState() {
-  return {
-    hasMetadata: metadata !== null,
-    bytesReceived,
-    // For large/huge files chunks[] is empty — use chunkIndex for count
-    chunksReceived: chunkIndex,
-    totalChunks: metadata?.totalChunks ?? 0,
-  };
 }

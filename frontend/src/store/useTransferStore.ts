@@ -1,248 +1,96 @@
 import { create } from 'zustand';
-import type { FileMetadata, TransferProgress, TransferSession, TransferItem } from '../types/transfer';
-import { getPausedTransfers } from '../services/TransferDatabase';
+import type { FileMetadata, TransferProgress, TransferItem, TransferStatus } from '../types/transfer';
 
+type Result = Extract<TransferStatus, 'completed' | 'failed' | 'paused' | 'cancelled'>;
 interface TransferStore {
   queue: TransferItem[];
   activeTransferId: string | null;
-  pausedTransfers: TransferSession[];
-
-  // Speed calculation refs (not reactive — internal use only)
-  _lastBytes: number;
-  _lastTimestamp: number;
-
-  // Actions
-  enqueueFiles: (files: File[]) => void;
-  advanceQueue: () => void;
-  
-  startSending: (file: File, metadata: FileMetadata) => void;
-  startReceiving: (metadata: FileMetadata) => void;
-  updateProgress: (bytesTransferred: number, chunksTransferred: number) => void;
-  completeTransfer: () => void;
-  failTransfer: (error: string) => void;
-  cancelTransfer: (transferId?: string) => void;
-  setVerificationStatus: (status: 'verifying' | 'verified' | 'mismatch' | 'unverified' | null) => void;
-  pauseTransfer: () => void;
-  resumeTransfer: (transferId: string) => void;
-  
-  loadPausedTransfers: () => Promise<void>;
-  removePausedTransfer: (transferId: string) => void;
-  reset: () => void;
+  enqueueFiles(files: File[]): void;
+  takeNext(): TransferItem | undefined;
+  begin(meta: FileMetadata, direction: TransferItem['direction']): void;
+  progress(id: string, bytes: number, chunks: number): void;
+  completing(id: string): void;
+  finish(id: string, status: Result, error?: string): void;
+  reset(): void;
 }
 
 export const initialProgress: TransferProgress = {
-  bytesTransferred: 0,
-  totalBytes: 0,
-  percentage: 0,
-  chunksTransferred: 0,
-  totalChunks: 0,
-  speed: 0,
-  eta: 0,
+  bytesTransferred: 0, totalBytes: 0, percentage: 0, chunksTransferred: 0, totalChunks: 0, speed: 0, eta: 0,
 };
 
-export const useTransferStore = create<TransferStore>((set, get) => ({
-  queue: [],
-  activeTransferId: null,
-  pausedTransfers: [],
-  _lastBytes: 0,
-  _lastTimestamp: 0,
+function item(id: string, file: File | null): TransferItem {
+  return {
+    id, file, metadata: null, progress: initialProgress, status: 'waiting',
+    direction: file ? 'send' : 'receive', error: null, startTime: null, verificationStatus: null,
+  };
+}
 
-  enqueueFiles: (files: File[]) => {
-    const newItems: TransferItem[] = files.map(file => ({
-      id: crypto.randomUUID(),
-      file,
-      metadata: null,
-      progress: { ...initialProgress },
-      status: 'waiting',
-      direction: 'send',
-      error: null,
-      startTime: null,
-      verificationStatus: null,
-    }));
-    
+export function terminal(status: TransferStatus) {
+  return ['completed', 'history', 'failed', 'cancelled'].includes(status);
+}
+
+export const useTransferStore = create<TransferStore>((set, get) => {
+  function change(id: string, update: (entry: TransferItem) => Partial<TransferItem>) {
     set(state => ({
-      queue: [...state.queue, ...newItems]
+      queue: state.queue.map(entry => entry.id === id && !terminal(entry.status)
+        ? { ...entry, ...update(entry) } : entry),
     }));
-  },
+  }
 
-  advanceQueue: () => {
-    const state = get();
-    // Only advance if no active transfer or the current one is completed/history/cancelled/failed
-    const activeItem = state.queue.find(item => item.id === state.activeTransferId);
-    if (activeItem && !['completed', 'history', 'failed', 'cancelled'].includes(activeItem.status)) {
-      return; // current transfer is still active
-    }
+  return {
+    queue: [], activeTransferId: null,
+    enqueueFiles: files => set(state => ({
+      queue: [...state.queue, ...files.map(file => item(crypto.randomUUID(), file))],
+    })),
 
-    const nextItem = state.queue.find(item => item.status === 'waiting');
-    if (nextItem) {
-      set(state => ({
-        activeTransferId: nextItem.id,
-        queue: state.queue.map(item => 
-          item.id === nextItem.id ? { ...item, status: 'preparing' } : item
-        ),
-        _lastBytes: 0,
-        _lastTimestamp: performance.now()
-      }));
-    } else {
-      set({ activeTransferId: null });
-    }
-  },
+    takeNext() {
+      const { queue, activeTransferId } = get();
+      const current = queue.find(entry => entry.id === activeTransferId);
+      if (current && !terminal(current.status) && current.status !== 'paused') return;
+      const next = current?.status === 'paused' ? current : queue.find(entry => entry.status === 'waiting');
+      if (!next?.file) return;
+      set({
+        activeTransferId: next.id,
+        queue: queue.map(entry => entry === next ? { ...entry, status: 'preparing' } : entry),
+      });
+      return next;
+    },
 
-  startSending: (file, metadata) => {
-    const state = get();
-    const targetId = metadata.transferId || state.activeTransferId;
-    if (!targetId) return;
+    begin(meta, direction) {
+      const id = meta.transferId;
+      const { queue } = get();
+      const existing = queue.find(entry => entry.id === id);
+      const entry: TransferItem = {
+        ...(existing ?? item(id, null)), direction, metadata: meta, status: 'transferring',
+        progress: { ...initialProgress, totalBytes: meta.fileSize, totalChunks: meta.totalChunks },
+        startTime: performance.now(), error: null, verificationStatus: null,
+      };
+      set({ activeTransferId: id, queue: existing
+        ? queue.map(other => other.id === id ? entry : other) : [...queue, entry] });
+    },
 
-    set(state => ({
-      queue: state.queue.map(item => 
-        item.id === targetId ? {
-          ...item,
-          status: 'transferring',
-          metadata,
-          progress: { ...initialProgress, totalBytes: file.size, totalChunks: metadata.totalChunks },
-          startTime: performance.now(),
-          error: null,
-        } : item
-      ),
-      _lastBytes: 0,
-      _lastTimestamp: performance.now(),
-    }));
-  },
+    progress(id, bytes, chunks) {
+      change(id, entry => {
+        const total = entry.progress.totalBytes;
+        const elapsed = (performance.now() - (entry.startTime ?? performance.now())) / 1000;
+        const speed = elapsed > 0 ? bytes / elapsed : 0;
+        return { progress: {
+          ...entry.progress, bytesTransferred: bytes, chunksTransferred: chunks, speed,
+          eta: speed ? (total - bytes) / speed : 0, percentage: total ? Math.floor(100 * bytes / total) : 0,
+        } };
+      });
+    },
 
-  startReceiving: (metadata) => {
-    // For receivers, they don't enqueue files beforehand. 
-    // New metadata means a new active item.
-    const newItemId = metadata.transferId || crypto.randomUUID();
-    
-    const newItem: TransferItem = {
-      id: newItemId,
-      file: null,
-      metadata,
-      progress: { ...initialProgress, totalBytes: metadata.fileSize, totalChunks: metadata.totalChunks },
-      status: 'transferring',
-      direction: 'receive',
-      error: null,
-      startTime: performance.now(),
-      verificationStatus: null,
-    };
+    completing: id => change(id, entry => ({
+      status: 'completing', verificationStatus: entry.direction === 'receive' ? 'verifying' : null,
+    })),
 
-    set(state => ({
-      queue: [...state.queue, newItem],
-      activeTransferId: newItemId,
-      _lastBytes: 0,
-      _lastTimestamp: performance.now(),
-    }));
-  },
+    finish: (id, status, error) => change(id, entry => ({
+      status, error: error ?? null,
+      verificationStatus: status === 'completed' ? 'verified' : null,
+      progress: status === 'completed' ? { ...entry.progress, percentage: 100 } : entry.progress,
+    })),
 
-  updateProgress: (bytesTransferred, chunksTransferred) => {
-    const state = get();
-    if (!state.activeTransferId) return;
-
-    const now = performance.now();
-    const elapsed = (now - state._lastTimestamp) / 1000;
-    const activeItem = state.queue.find(i => i.id === state.activeTransferId);
-    if (!activeItem) return;
-
-    let speed = activeItem.progress.speed;
-    let eta = activeItem.progress.eta;
-
-    if (elapsed >= 0.5) {
-      const deltaBytes = bytesTransferred - state._lastBytes;
-      speed = Math.max(0, deltaBytes / elapsed);
-      const remaining = activeItem.progress.totalBytes - bytesTransferred;
-      eta = speed > 0 ? remaining / speed : 0;
-
-      set({ _lastBytes: bytesTransferred, _lastTimestamp: now });
-    }
-
-    const percentage = activeItem.progress.totalBytes > 0
-      ? Math.round((bytesTransferred / activeItem.progress.totalBytes) * 100)
-      : 0;
-
-    set(state => ({
-      queue: state.queue.map(item => 
-        item.id === state.activeTransferId ? {
-          ...item,
-          progress: {
-            ...item.progress,
-            bytesTransferred,
-            chunksTransferred,
-            percentage,
-            speed,
-            eta,
-          }
-        } : item
-      )
-    }));
-  },
-
-  completeTransfer: () => {
-    set(state => ({
-      queue: state.queue.map(item => 
-        item.id === state.activeTransferId ? { ...item, status: 'completed' } : item
-      )
-    }));
-  },
-
-  failTransfer: (error: string) => {
-    set(state => ({
-      queue: state.queue.map(item => 
-        item.id === state.activeTransferId ? { ...item, status: 'failed', error } : item
-      )
-    }));
-  },
-
-  cancelTransfer: (transferId?: string) => {
-    const state = get();
-    const targetId = transferId || state.activeTransferId;
-    if (!targetId) return;
-
-    set(state => ({
-      queue: state.queue.map(item => 
-        item.id === targetId ? { ...item, status: 'cancelled' } : item
-      )
-    }));
-  },
-
-  setVerificationStatus: (status) => {
-    set(state => ({
-      queue: state.queue.map(item => 
-        item.id === state.activeTransferId ? { ...item, verificationStatus: status } : item
-      )
-    }));
-  },
-
-  pauseTransfer: () => {
-    set(state => ({
-      queue: state.queue.map(item => 
-        item.id === state.activeTransferId ? { ...item, status: 'paused' } : item
-      )
-    }));
-  },
-
-  resumeTransfer: (transferId: string) => {
-    set(state => ({
-      activeTransferId: transferId,
-      queue: state.queue.map(item => 
-        item.id === transferId ? { ...item, status: 'resuming' } : item
-      )
-    }));
-  },
-
-  loadPausedTransfers: async () => {
-    const transfers = await getPausedTransfers();
-    set({ pausedTransfers: transfers });
-  },
-
-  removePausedTransfer: (transferId) => set((state) => ({
-    pausedTransfers: state.pausedTransfers.filter(t => t.id !== transferId),
-  })),
-
-  reset: () => set({
-    queue: [],
-    activeTransferId: null,
-    pausedTransfers: [],
-    _lastBytes: 0,
-    _lastTimestamp: 0,
-  }),
-}));
+    reset: () => set({ queue: [], activeTransferId: null }),
+  };
+});

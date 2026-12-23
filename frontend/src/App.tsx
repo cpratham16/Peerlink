@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { useConnectionStore } from './store/useConnectionStore';
-import { useTransferStore } from './store/useTransferStore';
 import { receiverAccess, useWebRTC } from './hooks/useWebRTC';
 import { ConnectionStatus } from './components/ConnectionStatus/ConnectionStatus';
 import { ErrorPanel } from './components/ErrorPanel/ErrorPanel';
@@ -17,7 +16,7 @@ import './index.css';
 
 function App() {
   const store = useConnectionStore();
-  const { startTransfer, cancel, transferStatus } = useFileTransfer();
+  const { startTransfer, transferStatus } = useFileTransfer();
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     localStorage.getItem('theme') === 'light' ? 'light' : 'dark'
@@ -58,14 +57,6 @@ function App() {
       useConnectionStore.setState({
         peerState: 'failed', error: { code: 'GENERIC_ERROR', message: 'Could not create a room.' },
       });
-    }
-  };
-
-  const handleResume = (transferId: string, roomId: string) => {
-    const session = useTransferStore.getState().pausedTransfers.find(t => t.id === transferId);
-    if (session && !store.isInitiator) {
-      connect(receiverAccess(roomId || session.roomId));
-      useTransferStore.getState().resumeTransfer(transferId);
     }
   };
 
@@ -112,7 +103,7 @@ function App() {
         </div>
 
         <div style={{ marginTop: 'auto' }}>
-          <TransferHistory onResume={store.isInitiator ? undefined : handleResume} />
+          <TransferHistory />
         </div>
       </aside>
 
@@ -127,9 +118,7 @@ function App() {
                    ? <SharePanel roomId={store.roomId} shareLink={shareLink} />
                    : <p role="status">{store.peerState === 'connected' ? 'Signaling unavailable. Transfer channel open.' : 'Room link unavailable.'}</p>}
                  <button onClick={handleCreateNew}>End room</button>
-                 <TransferProgress 
-                   onCancel={cancel} 
-                 />
+                 <TransferProgress />
               </div>
             )}
           </div>

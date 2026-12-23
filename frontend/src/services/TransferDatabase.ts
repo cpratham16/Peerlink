@@ -27,18 +27,21 @@ export async function getTransferSession(id: string): Promise<TransferSession | 
 }
 
 export async function updateTransferSession(id: string, changes: Partial<TransferSession>): Promise<void> {
-  await db.transfers.update(id, { ...changes, updatedAt: Date.now() });
+  if (!await db.transfers.update(id, { ...changes, updatedAt: Date.now() })) throw new Error('Missing transfer session');
 }
 
 export async function getPausedTransfers(): Promise<TransferSession[]> {
   return db.transfers
     .where('status')
-    .anyOf(['paused', 'failed', 'transferring', 'waiting'])
+    .equals('paused')
     .toArray();
 }
 
-export async function deleteTransferSession(id: string): Promise<void> {
+export async function deleteTransferSession(id: string, expected?: TransferSession['status']): Promise<void> {
   await db.transaction('rw', db.transfers, db.chunks, async () => {
+    if (expected && (await db.transfers.get(id))?.status !== expected) {
+      throw new Error('Transfer state changed. Refresh history before deleting.');
+    }
     await db.chunks.where('transferId').equals(id).delete();
     await db.transfers.delete(id);
   });
@@ -47,19 +50,17 @@ export async function deleteTransferSession(id: string): Promise<void> {
 // --- Chunk Storage Helpers ---
 
 export async function saveChunks(transferId: string, chunks: Omit<StoredChunk, 'transferId'>[]): Promise<void> {
-  await db.chunks.bulkPut(
-    chunks.map(c => ({ transferId, index: c.index, data: c.data }))
-  );
-  const count = await db.chunks.where('transferId').equals(transferId).count();
-  await db.transfers.update(transferId, { receivedChunks: count, updatedAt: Date.now() });
+  await db.transaction('rw', db.transfers, db.chunks, async () => {
+    await db.chunks.bulkPut(chunks.map(chunk => ({ transferId, ...chunk })));
+    const receivedChunks = await db.chunks.where('transferId').equals(transferId).count();
+    if (!await db.transfers.update(transferId, { receivedChunks, updatedAt: Date.now() })) {
+      throw new Error('Missing transfer session');
+    }
+  });
 }
 
 export async function getChunk(transferId: string, index: number): Promise<StoredChunk | undefined> {
   return db.chunks.get([transferId, index]);
-}
-
-export async function getAllChunks(transferId: string): Promise<StoredChunk[]> {
-  return db.chunks.where('transferId').equals(transferId).sortBy('index');
 }
 
 export async function getReceivedIndices(transferId: string): Promise<Set<number>> {
@@ -101,5 +102,5 @@ export async function cleanupCompletedTransfer(transferId: string): Promise<void
 }
 
 export async function getSessionHistory(): Promise<TransferSession[]> {
-  return db.transfers.where('status').equals('history').toArray();
+  return db.transfers.where('status').anyOf(['completed', 'history']).toArray();
 }

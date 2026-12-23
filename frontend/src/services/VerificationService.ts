@@ -41,3 +41,26 @@ export async function buildMerkleTree(hashes: string[]): Promise<MerkleTree> {
     isBitcoinTree: false
   });
 }
+
+// Consume chunks in logical file order on both peers. Keep the medium tier's
+// CRC32 list off the wire by committing to its fixed-width hex representation.
+export class FileCheck {
+  private mode: VerificationMode;
+  private hashes: string[] = [];
+  private parts: ArrayBuffer[] = [];
+
+  constructor(tier: ChunkTier) {
+    this.mode = getVerificationMode(tier);
+  }
+
+  async add(bytes: ArrayBuffer) {
+    if (this.mode === 'full-file') this.parts.push(bytes);
+    else this.hashes.push(await (this.mode === 'crc32-per-chunk' ? computeCRC32(bytes) : computeSHA256(bytes)));
+  }
+
+  async finish() {
+    if (this.mode === 'full-file') return computeSHA256(await new Blob(this.parts).arrayBuffer());
+    if (this.mode === 'crc32-per-chunk') return computeSHA256(new TextEncoder().encode(this.hashes.join('')).buffer);
+    return (await buildMerkleTree(this.hashes)).getRoot().toString('hex');
+  }
+}

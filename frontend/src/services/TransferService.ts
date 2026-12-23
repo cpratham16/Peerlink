@@ -1,263 +1,192 @@
-import { getChunkSize, getTotalChunks, getChunkTier, isFirefox } from './ChunkingService';
-import { getVerificationMode, computeCRC32, computeSHA256, buildMerkleTree } from './VerificationService';
 import { useTransferStore } from '../store/useTransferStore';
-import type { FileMetadata, TransferComplete, NackRange } from '../types/transfer';
+import type { Control, FileMetadata, TransferItem } from '../types/transfer';
+import { getChunkTier } from './ChunkingService';
+import { FileCheck } from './VerificationService';
+import {
+  check, control, frame, lengthAt, parseControl, payloadSize, TIMEOUT,
+  validateMetadata, validateReady, validateReceipt, windowSize,
+} from './TransferProtocol';
 
-const HIGH_WATERMARK = 1 * 1024 * 1024; // 1MB — pause sending above this
+const store = useTransferStore.getState;
 
-// Per-transfer abort flags — keyed by transferId so cancelling one file
-// doesn't stomp an in-progress transfer for a different queued file.
-const abortFlags = new Map<string, boolean>();
-
-export function cancelTransfer(transferId?: string): void {
-  if (transferId) {
-    abortFlags.set(transferId, true);
-  } else {
-    // Cancel all in-flight transfers
-    abortFlags.forEach((_, id) => abortFlags.set(id, true));
-  }
-}
-
-export async function sendFile(file: File, dataChannel: RTCDataChannel, transferId?: string): Promise<void> {
-  // Resolve the transferId for this send — use provided one or fall back to the active one
-  const resolvedId = transferId || useTransferStore.getState().activeTransferId;
-  if (!resolvedId) {
-    console.error('[TransferService] sendFile called with no active transferId');
-    return;
-  }
-  abortFlags.set(resolvedId, false);
-
-  const chunkSize = getChunkSize(file.size);
-  const totalChunks = getTotalChunks(file.size);
-  const store = useTransferStore.getState();
-
-  // Build metadata — include browser info so receiver can handle SCTP limits
-  const metadata: FileMetadata = {
-    type: 'file-metadata',
-    transferId: resolvedId,
-    fileName: file.name,
-    fileSize: file.size,
-    fileType: file.type || 'application/octet-stream',
-    chunkSize,
-    totalChunks,
-    senderIsFirefox: isFirefox(),
-  };
-
-  // Update store — transfer starting (pin to resolvedId so queue race is impossible)
-  store.startSending(file, metadata);
-
-  try {
-    // Phase Phase A: Send file metadata as JSON string
-    dataChannel.send(JSON.stringify(metadata));
-
-    const tier = getChunkTier(file.size);
-    const mode = getVerificationMode(tier);
-    const chunkHashes: string[] = [];
-
-    // Phase B: Send binary chunks with backpressure
-    let offset = 0;
-    let chunkIndex = 0;
-
-    while (offset < file.size) {
-      // Check per-transfer abort flag
-      if (abortFlags.get(resolvedId)) {
-        abortFlags.delete(resolvedId);
-        useTransferStore.getState().cancelTransfer(resolvedId);
-        return;
-      }
-
-      // Check DataChannel is still open
-      if (dataChannel.readyState !== 'open') {
-        useTransferStore.getState().failTransfer('DataChannel closed during transfer');
-        return;
-      }
-
-      // Backpressure gate — pause if buffer is full
-      if (dataChannel.bufferedAmount > HIGH_WATERMARK) {
-        await waitForBufferDrain(dataChannel);
-      }
-
-      // Read chunk from file using File.slice() — never loads full file into memory
-      const end = Math.min(offset + chunkSize, file.size);
-      const blob = file.slice(offset, end);
-      const chunk = await blob.arrayBuffer();
-
-      if (mode === 'crc32-per-chunk') {
-        chunkHashes.push(await computeCRC32(chunk));
-      } else if (mode === 'merkle-sha256') {
-        chunkHashes.push(await computeSHA256(chunk));
-      }
-
-      // Send binary chunk
-      dataChannel.send(chunk);
-
-      offset = end;
-      chunkIndex++;
-
-      // Update progress in store (throttled internally by store)
-      useTransferStore.getState().updateProgress(offset, chunkIndex);
+export function waitForDrain(channel: RTCDataChannel, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error('Send buffer timed out')), TIMEOUT);
+    function finish(error?: Error) {
+      clearTimeout(timer);
+      channel.removeEventListener('bufferedamountlow', inspect);
+      channel.removeEventListener('close', inspect);
+      signal.removeEventListener('abort', inspect);
+      if (error) reject(error);
+      else resolve();
     }
-
-    // Phase C: Send transfer-complete signal
-    let rootHash: string | undefined = undefined;
-    let finalChunkHashes: string[] | undefined = undefined;
-
-    if (mode === 'merkle-sha256' && chunkHashes.length > 0) {
-      const tree = await buildMerkleTree(chunkHashes);
-      rootHash = tree.getRoot().toString('hex');
-    } else if (mode === 'crc32-per-chunk' && chunkHashes.length > 0) {
-      finalChunkHashes = chunkHashes;
-    } else if (mode === 'full-file') {
-      rootHash = await computeSHA256(await file.arrayBuffer());
+    function inspect() {
+      if (signal.aborted) finish(signal.reason);
+      else if (channel.readyState !== 'open') finish(new Error('Channel closed'));
+      else if (channel.bufferedAmount <= channel.bufferedAmountLowThreshold) finish();
     }
-
-    const completeMsg: TransferComplete = {
-      type: 'transfer-complete',
-      fileName: file.name,
-      totalChunks,
-      fileSize: file.size,
-      rootHash,
-      chunkHashes: finalChunkHashes,
-    };
-    dataChannel.send(JSON.stringify(completeMsg));
-
-    // Mark transfer complete
-    abortFlags.delete(resolvedId);
-    useTransferStore.getState().completeTransfer();
-
-  } catch (err) {
-    abortFlags.delete(resolvedId);
-    useTransferStore.getState().failTransfer(err instanceof Error ? err.message : 'Transfer failed');
-  }
-}
-
-function waitForBufferDrain(dc: RTCDataChannel): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const onLow = () => {
-      dc.removeEventListener('bufferedamountlow', onLow);
-      resolve();
-    };
-    dc.addEventListener('bufferedamountlow', onLow);
-
-    // Safety timeout — don't wait forever if channel dies
-    setTimeout(() => {
-      dc.removeEventListener('bufferedamountlow', onLow);
-      resolve();
-    }, 30000);
+    channel.addEventListener('bufferedamountlow', inspect);
+    channel.addEventListener('close', inspect);
+    signal.addEventListener('abort', inspect);
+    inspect();
   });
 }
 
-export async function resumeSendFile(
-  file: File,
-  dataChannel: RTCDataChannel,
-  missingRanges: NackRange[],
-  _transferId: string,
-): Promise<void> {
-  abortFlags.set(_transferId, false);
+export class Sender {
+  private channel: RTCDataChannel;
+  private limit: () => number;
+  private job?: {
+    id: string;
+    controller: AbortController;
+    outcome?: 'paused' | 'cancelled' | 'failed';
+    reply?: (message: Control) => void;
+  };
 
-  const chunkSize = getChunkSize(file.size);
-  const totalChunks = getTotalChunks(file.size);
+  constructor(channel: RTCDataChannel, limit: () => number) {
+    this.channel = channel;
+    this.limit = limit;
+  }
 
-  const tier = getChunkTier(file.size);
-  const mode = getVerificationMode(tier);
-  const chunkHashMap: Map<number, string> = new Map();
-
-  let sentChunks = 0;
-
-  try {
-    for (const range of missingRanges) {
-      for (let i = range.start; i <= range.end; i++) {
-        if (abortFlags.get(_transferId)) {
-          abortFlags.delete(_transferId);
-          useTransferStore.getState().cancelTransfer(_transferId);
-          return;
-        }
-
-        if (dataChannel.readyState !== 'open') {
-          useTransferStore.getState().failTransfer('DataChannel closed during resume');
-          return;
-        }
-
-        if (dataChannel.bufferedAmount > HIGH_WATERMARK) {
-          await waitForBufferDrain(dataChannel);
-        }
-
-        const offset = i * chunkSize;
-        const end = Math.min(offset + chunkSize, file.size);
-        const blob = file.slice(offset, end);
-        const chunk = await blob.arrayBuffer();
-
-        // Hash the chunk for verification
-        if (mode === 'crc32-per-chunk') {
-          chunkHashMap.set(i, await computeCRC32(chunk));
-        } else if (mode === 'merkle-sha256') {
-          chunkHashMap.set(i, await computeSHA256(chunk));
-        }
-
-        dataChannel.send(chunk);
-        sentChunks++;
-
-        // Update progress (approximate based on resume chunk count)
-        const bytesNow = sentChunks * chunkSize;
-        useTransferStore.getState().updateProgress(
-          bytesNow > file.size ? file.size : bytesNow,
-          sentChunks
-        );
-      }
+  receive(data: unknown) {
+    const job = this.job;
+    if (!job || job.controller.signal.aborted) return;
+    try {
+      check(typeof data === 'string');
+      const msg = parseControl(data, this.limit());
+      if (msg.transferId !== job.id) return;
+      if (msg.type === 'cancel') return this.stop('cancelled');
+      if (msg.type === 'error') return this.stop('failed');
+      check(job.reply, 'Unexpected receiver response');
+      job.reply(msg);
+    } catch (error) {
+      job.controller.abort(error);
     }
+  }
 
-    // Send transfer-complete with full file hashes
-    let rootHash: string | undefined = undefined;
-    let finalChunkHashes: string[] | undefined = undefined;
-
-    if (mode === 'full-file') {
-      rootHash = await computeSHA256(await file.arrayBuffer());
-    } else if (mode === 'merkle-sha256') {
-      // Recompute all chunk hashes for Merkle tree (including already-sent ones)
-      const allHashes: string[] = [];
-      for (let i = 0; i < totalChunks; i++) {
-        if (chunkHashMap.has(i)) {
-          allHashes.push(chunkHashMap.get(i)!);
-        } else {
-          const off = i * chunkSize;
-          const e = Math.min(off + chunkSize, file.size);
-          const bl = file.slice(off, e);
-          const buf = await bl.arrayBuffer();
-          allHashes.push(await computeSHA256(buf));
-        }
-      }
-      const tree = await buildMerkleTree(allHashes);
-      rootHash = tree.getRoot().toString('hex');
-    } else if (mode === 'crc32-per-chunk') {
-      const allHashes: string[] = [];
-      for (let i = 0; i < totalChunks; i++) {
-        if (chunkHashMap.has(i)) {
-          allHashes.push(chunkHashMap.get(i)!);
-        } else {
-          const off = i * chunkSize;
-          const e = Math.min(off + chunkSize, file.size);
-          const bl = file.slice(off, e);
-          const buf = await bl.arrayBuffer();
-          allHashes.push(await computeCRC32(buf));
-        }
-      }
-      finalChunkHashes = allHashes;
+  cancel(id: string) {
+    if (this.job?.id === id) {
+      this.stop('cancelled');
+      this.notify(id, 'cancel');
     }
+  }
 
-    const completeMsg: TransferComplete = {
-      type: 'transfer-complete',
-      fileName: file.name,
-      totalChunks,
-      fileSize: file.size,
-      rootHash,
-      chunkHashes: finalChunkHashes,
+  close() {
+    this.stop('paused');
+  }
+
+  private stop(outcome: 'paused' | 'cancelled' | 'failed') {
+    if (!this.job || this.job.controller.signal.aborted) return;
+    this.job.outcome = outcome;
+    this.job.controller.abort(new Error(outcome === 'failed' ? 'Receiver could not verify or store the file' : outcome));
+  }
+
+  private notify(transferId: string, type: 'error' | 'cancel') {
+    try {
+      control(this.channel, this.limit(), { version: 1, transferId, type });
+    } catch { /* The channel may already be closed. */ }
+  }
+
+  // Register the waiter first, including for the last frame of each write window.
+  private exchange(send: () => void) {
+    const job = this.job!;
+    const signal = job.controller.signal;
+    return new Promise<Control>((resolve, reject) => {
+      signal.throwIfAborted();
+      const timer = setTimeout(() => fail(new Error('Receiver response timed out')), TIMEOUT);
+      function cleanup() {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        job.reply = undefined;
+      }
+      function fail(error: unknown) {
+        cleanup();
+        reject(error);
+      }
+      function abort() { fail(signal.reason); }
+      signal.addEventListener('abort', abort);
+      job.reply = message => {
+        cleanup();
+        resolve(message);
+      };
+      try { send(); } catch (error) { fail(error); }
+    });
+  }
+
+  async pump() {
+    if (this.job || this.channel.readyState !== 'open') return;
+    const next = store().takeNext();
+    if (!next) return;
+    const controller = new AbortController();
+    this.job = { id: next.id, controller };
+    try {
+      await this.send(next, controller.signal);
+      controller.signal.throwIfAborted();
+      store().finish(next.id, 'completed');
+    } catch (error) {
+      const outcome = this.job.outcome ?? 'failed';
+      if (!this.job.outcome) this.notify(next.id, 'error');
+      store().finish(next.id, outcome, outcome === 'failed' && error instanceof Error ? error.message : undefined);
+    } finally {
+      this.job = undefined;
+    }
+  }
+
+  private async send(item: TransferItem, signal: AbortSignal) {
+    const file = item.file!;
+    const id = item.id;
+    const chunkSize = item.metadata?.chunkSize ?? payloadSize(file.size, this.limit());
+    const offer: FileMetadata = {
+      type: item.status === 'paused' ? 'resume-init' : 'file-metadata', transferId: id, version: 1,
+      fileName: file.name, fileSize: file.size, fileType: file.type, chunkSize,
+      totalChunks: Math.ceil(file.size / chunkSize),
     };
-    dataChannel.send(JSON.stringify(completeMsg));
-
-    useTransferStore.getState().completeTransfer();
-
-  } catch (err) {
-    useTransferStore.getState().failTransfer(err instanceof Error ? err.message : 'Resume transfer failed');
+    validateMetadata(offer);
+    check(chunkSize <= payloadSize(file.size, this.limit()), 'New channel cannot fit previous chunk size');
+    const ready = await this.exchange(() => control(this.channel, this.limit(), offer));
+    signal.throwIfAborted();
+    check(ready.type === 'ready');
+    const meta = validateReady(offer, ready);
+    store().begin(meta, 'send');
+    const integrity = new FileCheck(getChunkTier(file.size));
+    let range = 0;
+    let sent = 0;
+    for (let index = 0; index < meta.totalChunks; index++) {
+      const offset = index * meta.chunkSize;
+      const length = lengthAt(meta, index);
+      const bytes = await file.slice(offset, offset + length).arrayBuffer();
+      signal.throwIfAborted();
+      check(bytes.byteLength === length, 'Incomplete file read');
+      await integrity.add(bytes);
+      signal.throwIfAborted();
+      const missing = ready.missing[range];
+      if (missing && index >= missing.start) {
+        if (index === missing.end) range++;
+        if (this.channel.bufferedAmount > this.channel.bufferedAmountLowThreshold) {
+          await waitForDrain(this.channel, signal);
+        }
+        signal.throwIfAborted();
+        check(this.channel.readyState === 'open' && this.channel.bufferedAmount <= this.channel.bufferedAmountLowThreshold,
+          'Send buffer unavailable');
+        const packet = frame(id, index, bytes);
+        check(packet.byteLength <= this.limit());
+        const send = () => this.channel.send(packet);
+        if (++sent % windowSize(meta.chunkSize) === 0) {
+          const stored = await this.exchange(send);
+          signal.throwIfAborted();
+          check(stored.type === 'stored' && stored.count === sent, 'Invalid storage checkpoint');
+        } else send();
+      }
+      store().progress(id, offset + length, index + 1);
+    }
+    store().completing(id);
+    const rootHash = await integrity.finish();
+    signal.throwIfAborted();
+    const ack = await this.exchange(() => control(this.channel, this.limit(), {
+      version: 1, type: 'transfer-complete', transferId: id, fileSize: file.size, totalChunks: meta.totalChunks, rootHash,
+    }));
+    check(ack.type === 'ack', 'Missing delivery acknowledgment');
+    validateReceipt(meta, ack);
+    check(ack.rootHash === rootHash, 'Receiver checksum mismatch');
   }
 }
 

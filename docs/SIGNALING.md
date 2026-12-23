@@ -33,7 +33,7 @@ Each pairing increments the generation. Old messages cannot change the new negot
 
 - Clients send a ping every 10 seconds. Missing replies for 35 seconds trigger recovery on the next tick. A join has a 10-second deadline. Reconnect delays start at 500 ms, double to a 12-second cap and stop after ten retries. Failed invitations show an error.
 - A transient peer disconnect gets a five-second grace period. Failed negotiation or channel loss triggers at most two local rebuilds before prompting a retry. Each negotiation has a 25-second deadline.
-- A lost signaling socket alone leaves a working DataChannel open. An interrupted receive attempts to flush and pause local storage. The application still needs M3 delivery acknowledgments and M4 durable file resume.
+- A lost signaling socket alone leaves a working DataChannel open. An interrupted receive attempts to flush and pause local storage. See [transfer protocol v1](TRANSFER_PROTOCOL.md) for acknowledgment and same-session resume. Durable reload recovery remains M4 work.
 - The registry caps rooms at 1,024 and sockets at 2,048. Cleanup runs every five seconds. Unjoined sockets expire after 15 seconds and joined sockets after 60 seconds of inactivity. Text frames are capped at 48 KiB and each socket gets 160 messages per 10-second window. Spring serializes outbound writes with a 128 KiB buffer and a five-second send limit.
 - API requests share a budget of 120 per source address per minute. Behind a reverse proxy the source may be the proxy itself. Configure trusted address handling and edge limits before scaling. The server accepts the configured frontend origin for cross-origin requests.
 

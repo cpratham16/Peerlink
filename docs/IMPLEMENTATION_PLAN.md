@@ -93,7 +93,7 @@ Acceptance tests:
 
 ## M3 — Make transfer delivery transactional
 
-Suggested PRs: codex/transfer-protocol and codex/transfer-cancellation
+Implemented on `codex/transfer-protocol`. See [protocol v1, limits and test commands](TRANSFER_PROTOCOL.md).
 
 - Define protocol v1 with transfer ID on every message, indexed data frames, declared lengths, negotiated chunk size, acknowledgment, cancel, error and resume controls.
 - Use an ordered receive queue owned by a transfer session; bound pending data and await database writes before finalization.

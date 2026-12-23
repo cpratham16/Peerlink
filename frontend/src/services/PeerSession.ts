@@ -1,8 +1,9 @@
 import { initialConnection, useConnectionStore } from '../store/useConnectionStore';
-import { useTransferStore } from '../store/useTransferStore';
+import { Sender } from './TransferService';
+import { messageLimit } from './TransferProtocol';
 import type { ErrorCode, RoomAccess, SignalingMessage } from '../types/signaling';
 import { getIceServers } from './Api';
-import { onDataChannelMessage, pauseCurrentTransfer } from './ReceiverService';
+import { Receiver } from './ReceiverService';
 import { SignalingService } from './SignalingService';
 
 const update = useConnectionStore.setState;
@@ -24,7 +25,8 @@ export class PeerSession {
   private grace?: number;
   private candidates: RTCIceCandidateInit[] = [];
   private messages = Promise.resolve();
-  private incoming = Promise.resolve();
+  private transfer?: Sender | Receiver;
+  private cleanup = Promise.resolve();
 
   constructor(access: RoomAccess) {
     this.access = access;
@@ -117,7 +119,7 @@ export class PeerSession {
 
   private async negotiate() {
     this.releasePeer();
-    update({ peerState: this.restarts ? 'reconnecting' : 'connecting', dataChannel: null });
+    update({ peerState: this.restarts ? 'reconnecting' : 'connecting', transfer: null });
     this.deadline = window.setTimeout(() => this.restart(), 25000);
     // A room can outlive its first set of relay credentials.
     if (Date.now() - this.serversFetchedAt >= 60000) {
@@ -152,17 +154,20 @@ export class PeerSession {
   }
 
   private attach(pc: RTCPeerConnection, channel: RTCDataChannel) {
-    if (pc !== this.pc || this.channel || channel.label !== 'peerlink-data') {
+    if (pc !== this.pc || this.channel || channel.label !== 'peerlink-data'
+      || !channel.ordered || channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null) {
       channel.close();
       return;
     }
     this.channel = channel;
     channel.binaryType = 'arraybuffer';
     channel.bufferedAmountLowThreshold = 256 * 1024;
-    // Install the listener before the first frame, independently of React render timing.
+    const limit = () => messageLimit(pc.sctp?.maxMessageSize);
+    const transfer = this.access.role === 'sender' ? new Sender(channel, limit)
+      : new Receiver(channel, this.access.roomId, limit, this.cleanup);
+    this.transfer = transfer;
     channel.onmessage = event => {
-      if (this.channel !== channel) return;
-      this.incoming = this.incoming.then(() => onDataChannelMessage(event));
+      if (this.channel === channel) transfer.receive(event.data);
     };
     channel.onclose = channel.onerror = () => {
       if (channel === this.channel) this.restart();
@@ -172,7 +177,7 @@ export class PeerSession {
       window.clearTimeout(this.deadline);
       this.restarts = 0;
       this.send('connected');
-      update({ peerState: 'connected', dataChannel: channel, error: null });
+      update({ peerState: 'connected', transfer: this.transfer, error: null });
     };
     channel.onopen = opened;
     if (channel.readyState === 'open') opened();
@@ -183,14 +188,15 @@ export class PeerSession {
     if (!this.paired) {
       if (!this.live()) {
         if (this.signalFailure) return this.fail(this.signalFailure);
-        update({ peerState: 'reconnecting', dataChannel: null });
+        this.releasePeer();
+        update({ peerState: 'reconnecting', transfer: null });
       }
       return;
     }
     if (++this.restarts > 2) return this.fail('ICE_FAILED');
     this.releasePeer();
     this.waitForPeer();
-    update({ dataChannel: null });
+    update({ transfer: null });
     this.send('restart');
   }
 
@@ -210,14 +216,9 @@ export class PeerSession {
       pc.onconnectionstatechange = pc.onicecandidate = pc.ondatachannel = null;
     }
     pc?.close();
-    if (channel) {
-      this.incoming = this.incoming.then(async () => {
-        const state = useTransferStore.getState();
-        const active = state.queue.find(item => item.id === state.activeTransferId);
-        if (active?.direction === 'receive' && active.status === 'transferring') {
-          await pauseCurrentTransfer();
-        }
-      }).catch(() => useTransferStore.getState().failTransfer('Unable to save interrupted transfer'));
+    if (this.transfer) {
+      this.cleanup = this.transfer.close() ?? Promise.resolve();
+      this.transfer = undefined;
     }
   }
 
@@ -233,7 +234,7 @@ export class PeerSession {
       return;
     }
     this.close();
-    update({ peerState: 'failed', signalingOnline: false, dataChannel: null, error: { code, message: code } });
+    update({ peerState: 'failed', signalingOnline: false, transfer: null, error: { code, message: code } });
   }
 
   close(leave = false) {

@@ -1,3 +1,4 @@
+import { cancelTransfer } from '../../hooks/useFileTransfer';
 import { useTransferStore } from '../../store/useTransferStore';
 import { formatBytes } from '../../utils/formatters';
 import styles from './TransferQueue.module.css';
@@ -5,7 +6,6 @@ import styles from './TransferQueue.module.css';
 export const TransferQueue = () => {
   const queue = useTransferStore((s) => s.queue);
   const activeTransferId = useTransferStore((s) => s.activeTransferId);
-  const cancelTransfer = useTransferStore((s) => s.cancelTransfer);
 
   if (queue.length === 0) return null;
 
@@ -18,7 +18,7 @@ export const TransferQueue = () => {
           const isPending = item.status === 'waiting' || item.status === 'preparing';
           const isDone = item.status === 'completed' || item.status === 'history';
           const isFailed = item.status === 'failed' || item.status === 'cancelled';
-          const canCancel = isPending || item.status === 'transferring' || item.status === 'resuming';
+          const canCancel = isPending || item.status === 'transferring' || item.status === 'completing';
 
           return (
             <li 
