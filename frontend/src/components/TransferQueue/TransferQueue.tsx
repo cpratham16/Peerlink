@@ -1,0 +1,65 @@
+import { useTransferStore } from '../../store/useTransferStore';
+import { formatBytes } from '../../utils/formatters';
+import styles from './TransferQueue.module.css';
+
+export const TransferQueue = () => {
+  const queue = useTransferStore((s) => s.queue);
+  const activeTransferId = useTransferStore((s) => s.activeTransferId);
+  const cancelTransfer = useTransferStore((s) => s.cancelTransfer);
+
+  if (queue.length === 0) return null;
+
+  return (
+    <div className={styles.queueContainer}>
+      <h3 className={styles.queueTitle}>Transfer Queue ({queue.length})</h3>
+      <ul className={styles.queueList}>
+        {queue.map((item) => {
+          const isActive = item.id === activeTransferId;
+          const isPending = item.status === 'waiting' || item.status === 'preparing';
+          const isDone = item.status === 'completed' || item.status === 'history';
+          const isFailed = item.status === 'failed' || item.status === 'cancelled';
+          const canCancel = isPending || item.status === 'transferring' || item.status === 'resuming';
+
+          return (
+            <li 
+              key={item.id} 
+              className={`${styles.queueItem} ${isActive ? styles.active : ''}`}
+            >
+              <div className={styles.itemInfo}>
+                <div className={styles.fileName}>
+                  {item.file?.name || item.metadata?.fileName || 'Unknown File'}
+                </div>
+                <div className={styles.fileMeta}>
+                  {formatBytes(item.metadata?.fileSize || item.file?.size || 0)} 
+                  <span className={`${styles.statusBadge} ${styles[item.status]}`}>
+                    • {item.status}
+                  </span>
+                </div>
+              </div>
+              
+              <div className={styles.itemActions}>
+                {isActive && (
+                  <div className={styles.progress}>
+                    {item.progress.percentage}%
+                  </div>
+                )}
+                {isDone && <span className={styles.doneIcon}>✓</span>}
+                {isFailed && <span className={styles.failedIcon}>✗</span>}
+                
+                {canCancel && (
+                  <button 
+                    className={styles.cancelBtn}
+                    onClick={() => cancelTransfer(item.id)}
+                    title="Cancel transfer"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+};

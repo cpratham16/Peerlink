@@ -1,0 +1,192 @@
+.transfer-progress {
+  background: var(--bg-surface);
+  border-radius: var(--radius-xl);
+  padding: var(--space-xl);
+  border: 1px solid var(--border-subtle);
+  animation: fadeIn 0.4s ease-out;
+  box-shadow: var(--shadow-ambient);
+}
+
+.transfer-progress__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: var(--space-xl);
+}
+
+.transfer-progress__filename {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--text-primary);
+  font-size: 1.25rem;
+  letter-spacing: -0.01em;
+}
+
+.transfer-progress__direction {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent-secondary);
+  background: rgba(99, 102, 241, 0.1);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+}
+
+/* Radial Progress Style */
+.transfer-progress__radial-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xl);
+  margin-block: var(--space-xl);
+}
+
+.radial-progress {
+  position: relative;
+  width: 180px;
+  height: 180px;
+}
+
+.radial-progress svg {
+  transform: rotate(-90deg);
+  filter: drop-shadow(0 0 10px var(--accent-glow));
+}
+
+.radial-progress circle {
+  fill: none;
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+
+.radial-progress .bg {
+  stroke: var(--bg-well);
+}
+
+.radial-progress .meter {
+  stroke: var(--accent-primary);
+  transition: stroke-dashoffset 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.radial-progress__text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+}
+
+.radial-progress__percentage {
+  font-size: 2.5rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.radial-progress__label {
+  font-size: 0.85rem;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.transfer-progress__stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-md);
+  width: 100%;
+}
+
+.transfer-progress__stat-card {
+  background: var(--bg-well);
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+}
+
+.transfer-progress__stat-label {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.transfer-progress__stat-value {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.transfer-progress__complete {
+  text-align: center;
+  padding: var(--space-xl);
+  background: var(--bg-well);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.transfer-progress__complete-icon {
+  width: 64px;
+  height: 64px;
+  background: var(--accent-primary);
+  color: white;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  box-shadow: 0 0 20px var(--accent-glow);
+  margin-bottom: var(--space-sm);
+}
+
+.transfer-progress__complete-text {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.transfer-progress__cancel, .transfer-progress__pause {
+  background: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  font-size: 0.875rem;
+}
+
+.transfer-progress__cancel:hover {
+  border-color: var(--status-failed);
+  color: var(--status-failed);
+}
+
+.transfer-progress__pause:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+.transfer-progress__resume {
+  background: var(--accent-primary);
+  color: white;
+  padding: 10px 24px;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  box-shadow: 0 4px 15px var(--accent-glow);
+}
+
+.transfer-progress__verifying {
+  color: var(--status-connecting);
+  font-weight: 600;
+}
+
+.transfer-progress__active-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-md);
+  margin-top: var(--space-xl);
+}
+

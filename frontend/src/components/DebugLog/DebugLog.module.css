@@ -1,0 +1,33 @@
+.logPanel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: var(--space-xs) 0;
+}
+
+.logEntry {
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: 1px solid var(--bg);
+  display: flex;
+  gap: var(--space-sm);
+}
+
+.timestamp {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.message {
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.empty {
+  padding: var(--space-sm) var(--space-md);
+  color: var(--text-secondary);
+  font-style: italic;
+}

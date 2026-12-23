@@ -1,0 +1,121 @@
+.transfer-history {
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.transfer-history__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: var(--space-sm);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.transfer-history__title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.transfer-history__count {
+  background: var(--bg-well);
+  color: var(--text-tertiary);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+}
+
+.transfer-history__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.transfer-history__item {
+  background: var(--bg-well);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+  border: 1px solid transparent;
+  transition: all 0.2s;
+}
+
+.transfer-history__item:hover {
+  border-color: var(--border-subtle);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.transfer-history__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--space-sm);
+}
+
+.transfer-history__filename {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.transfer-history__meta {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+}
+
+.transfer-history__progress-bar {
+  width: 100%;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 1px;
+  overflow: hidden;
+  margin-bottom: var(--space-md);
+}
+
+.transfer-history__progress-fill {
+  height: 100%;
+  background: var(--accent-primary);
+  transition: width 0.3s ease;
+}
+
+.transfer-history__actions {
+  display: flex;
+  gap: var(--space-sm);
+  justify-content: flex-end;
+}
+
+.transfer-history__btn {
+  background: none;
+  border: 1px solid var(--border-subtle);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  transition: all 0.2s;
+}
+
+.transfer-history__btn--resume {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+.transfer-history__btn--resume:hover {
+  background: var(--accent-primary);
+  color: white;
+}
+
+.transfer-history__btn--discard:hover {
+  border-color: var(--status-failed);
+  color: var(--status-failed);
+}
