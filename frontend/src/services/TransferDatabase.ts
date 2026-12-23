@@ -1,7 +1,17 @@
 import Dexie, { type Table } from 'dexie';
 import type { TransferSession, StoredChunk, NackRange } from '../types/transfer';
 
+export interface SentReceipt {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  updatedAt: number;
+  direction: 'send';
+  status: 'history';
+}
+
 class PeerLinkDB extends Dexie {
+  sent!: Table<SentReceipt, string>;
   transfers!: Table<TransferSession, string>;
   chunks!: Table<StoredChunk, [string, number]>;
 
@@ -11,10 +21,19 @@ class PeerLinkDB extends Dexie {
       transfers: 'id, roomId, status, updatedAt',
       chunks: '[transferId+index], transferId',
     });
+    this.version(2).stores({ sent: 'id, updatedAt' });
   }
 }
 
 export const db = new PeerLinkDB();
+
+export async function recordDelivery(id: string, fileName: string, fileSize: number) {
+  await db.transaction('rw', db.sent, async () => {
+    await db.sent.put({ id, fileName, fileSize, direction: 'send', status: 'history', updatedAt: Date.now() });
+    const overflow = await db.sent.orderBy('updatedAt').reverse().offset(50).primaryKeys();
+    if (overflow.length) await db.sent.bulkDelete(overflow);
+  });
+}
 
 // --- Transfer Session Helpers ---
 
@@ -49,9 +68,13 @@ export async function deleteTransferSession(id: string, expected?: TransferSessi
 
 // --- Chunk Storage Helpers ---
 
-export async function saveChunks(transferId: string, chunks: Omit<StoredChunk, 'transferId'>[]): Promise<void> {
+export async function saveChunks(transferId: string, chunks: Omit<StoredChunk, 'transferId'>[],
+  totals?: { receivedChunks: number; receivedBytes: number }): Promise<void> {
   await db.transaction('rw', db.transfers, db.chunks, async () => {
     await db.chunks.bulkPut(chunks.map(chunk => ({ transferId, ...chunk })));
+    // The active receiver already tracks distinct indices and exact lengths.
+    // Other callers may replace existing indices and need a fresh count.
+    if (totals) return updateTransferSession(transferId, totals);
     const receivedChunks = await db.chunks.where('transferId').equals(transferId).count();
     const session = await db.transfers.get(transferId);
     if (!session) throw new Error('Missing transfer session');

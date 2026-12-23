@@ -1,13 +1,12 @@
+import { Sun, Moon } from '../Icons';
 import styles from './ThemeToggle.module.css';
 
-export const ThemeToggle = ({ theme, toggleTheme }: { theme: 'light' | 'dark', toggleTheme: () => void }) => {
+export function ThemeToggle({ theme, toggleTheme }: { theme: 'light' | 'dark'; toggleTheme(): void }) {
+  const next = theme === 'dark' ? 'light' : 'dark';
   return (
-    <button className={styles.toggle} onClick={toggleTheme} aria-label="Toggle theme">
-      {theme === 'dark' ? (
-        <><span>☀️</span> Light Mode</>
-      ) : (
-        <><span>🌙</span> Dark Mode</>
-      )}
+    <button className={styles.toggle} type="button" onClick={toggleTheme}
+      aria-label={'Switch to ' + next + ' theme'} title={'Switch to ' + next + ' theme'}>
+      {next === 'light' ? <Sun size={19} /> : <Moon size={19} />}
     </button>
   );
-};
+}

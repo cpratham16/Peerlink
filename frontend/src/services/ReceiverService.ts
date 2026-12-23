@@ -42,7 +42,7 @@ class Intake {
 
   async flush() {
     if (!this.batch.length) return;
-    await saveChunks(this.meta.transferId, this.batch);
+    await saveChunks(this.meta.transferId, this.batch, { receivedChunks: this.received.size, receivedBytes: this.bytes });
     this.batch = [];
     store().committed(this.meta.transferId, this.bytes);
   }
@@ -207,7 +207,7 @@ export class Receiver {
       if (job.priorReceipt) check(job.received.size === totalChunks, 'Stored copy is incomplete');
       else {
         store().committed(id, job.bytes);
-        store().progress(id, job.bytes, job.received.size);
+        store().progress(id, job.bytes, job.received.size, true);
       }
     }
     const missing = previous ? missingRanges(job.received, totalChunks)
@@ -266,12 +266,19 @@ export class Receiver {
     const integrity = new FileCheck(getChunkTier(fileSize));
     const identity = await createSHA256();
     identity.init();
-    const parts: BlobPart[] = [];
+    const parts: Blob[] = [];
+    const batch: BlobPart[] = [];
     const autoDownload = fileSize < 100 * 1024 * 1024;
     for await (const bytes of storedBytes(job.meta, signal)) {
       identity.update(bytes);
       await integrity.add(bytes.buffer);
-      if (autoDownload) parts.push(bytes);
+      if (autoDownload) {
+        batch.push(bytes);
+        if (batch.length === windowSize(job.meta.chunkSize)) {
+          parts.push(new Blob(batch));
+          batch.length = 0;
+        }
+      }
     }
     signal.throwIfAborted();
     const rootHash = await integrity.finish();
@@ -280,7 +287,7 @@ export class Receiver {
     await updateTransferSession(id, { status: 'completed', rootHash });
     signal.throwIfAborted();
     if (autoDownload) {
-      try { download(new Blob(parts, { type: fileType }), fileName); }
+      try { download(new Blob([...parts, ...batch], { type: fileType }), fileName); }
       catch { /* The verified copy remains available via Save. */ }
     }
     // The verified copy is now durable even if the channel closes during ACK.

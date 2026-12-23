@@ -21,14 +21,14 @@ function FilePrompt({ entry }: { entry: TransferItem }) {
     try {
       await reselectFile(entry, file);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to read this file.');
+      setError(cause instanceof Error && cause.message.includes('differs from the original') ? cause.message : 'Unable to read this file. Check file permissions and try again.');
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section className="card glass" style={{ padding: 'var(--space-lg)' }}>
+    <section className="card stack">
       <h2>Resume transfer</h2>
       <p>Choose {original.fileName} ({formatBytes(original.fileSize)}). PeerLink will check the contents before resuming.</p>
       <input type="file" aria-label="Reselect original file" disabled={busy}

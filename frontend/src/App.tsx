@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { ArrowDownToLine, ArrowUpRight, LockKeyhole, ShieldCheck } from './components/Icons';
 import { useConnectionStore } from './store/useConnectionStore';
 import { receiverAccess, useWebRTC } from './hooks/useWebRTC';
 import { ConnectionStatus } from './components/ConnectionStatus/ConnectionStatus';
@@ -20,14 +21,23 @@ function App() {
   const store = useConnectionStore();
   const { startTransfer, transferStatus } = useFileTransfer();
 
-  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-    localStorage.getItem('theme') === 'light' ? 'light' : 'dark'
-  );
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem('theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch { /* Use the device theme if storage is disabled. */ }
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  });
   
   // Routing state
   const isReceiveView = window.location.pathname.startsWith('/receive/');
   const urlRoomId = isReceiveView ? window.location.pathname.split('/receive/')[1] : null;
 
+  const [accepted, setAccepted] = useState(() => {
+    try { return !!urlRoomId && !!sessionStorage.getItem('peerlink:receiver:' + urlRoomId); }
+    catch { return false; }
+  });
+  const heading = useRef<HTMLHeadingElement>(null);
   const { connect, retry, disconnect } = useWebRTC();
 
   useEffect(() => {
@@ -37,7 +47,7 @@ function App() {
   const toggleTheme = () => {
     const nextTheme = theme === 'dark' ? 'light' : 'dark';
     setTheme(nextTheme);
-    localStorage.setItem('theme', nextTheme);
+    try { localStorage.setItem('theme', nextTheme); } catch { /* This tab still switches. */ }
   };
 
   const pendingFiles = useRef<File[]>([]);
@@ -46,8 +56,8 @@ function App() {
   const [preparing, setPreparing] = useState(false);
 
   useEffect(() => {
-    if (urlRoomId) connect(receiverAccess(urlRoomId));
-    else {
+    if (urlRoomId && accepted) connect(receiverAccess(urlRoomId));
+    else if (!isReceiveView) {
       const access = restoreSender();
       if (access) {
         stopRecording.current = rememberSender(access, () => setStorageWarning(true));
@@ -55,7 +65,11 @@ function App() {
       }
     }
     return () => stopRecording.current?.();
-  }, [urlRoomId, connect]);
+  }, [urlRoomId, connect, accepted, isReceiveView]);
+
+  useEffect(() => {
+    if (store.roomId) heading.current?.focus();
+  }, [store.roomId]);
 
   useEffect(() => {
     if (store.isInitiator && (store.error?.code === 'INVALID_ROOM' || store.error?.code === 'PARTNER_LEFT')) {
@@ -70,9 +84,11 @@ function App() {
     pendingFiles.current = files;
     setPreparing(true);
     useConnectionStore.setState({ peerState: 'connecting', error: null });
+    let checked = false;
     try {
       const sources = [];
       for (const file of files) sources.push(await identify(file));
+      checked = true;
       const { roomId, ownerToken } = await createRoom();
       const access = { roomId, role: 'sender' as const, token: ownerToken };
       startTransfer(files, sources);
@@ -81,7 +97,7 @@ function App() {
       pendingFiles.current = [];
     } catch {
       useConnectionStore.setState({
-        peerState: 'failed', error: { code: 'GENERIC_ERROR', message: 'Could not create a room.' },
+        peerState: 'failed', error: { code: 'GENERIC_ERROR', message: checked ? 'Could not create a room. Check your connection and try again.' : 'Could not read the selection. Choose the files again.' },
       });
     } finally {
       setPreparing(false);
@@ -104,77 +120,83 @@ function App() {
 
   const shareLink = store.roomId ? `${window.location.origin}/receive/${store.roomId}` : '';
 
+  const invitation = isReceiveView && !accepted;
+  const title = isReceiveView ? 'Receive files' : store.roomId ? 'Share your files' : 'Send files';
+
   return (
-    <div className="app-layout">
-      <aside className="sidebar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: 'var(--space-md)' }}>
-          <div style={{ 
-            width: '32px', 
-            height: '32px', 
-            backgroundColor: 'var(--accent-primary)', 
-            borderRadius: 'var(--radius-md)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 0 15px var(--accent-glow)'
-          }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="18" cy="5" r="3"></circle>
-              <circle cx="6" cy="12" r="3"></circle>
-              <circle cx="18" cy="19" r="3"></circle>
-              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
-              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
-            </svg>
-          </div>
-          <h1 style={{ fontSize: '1.25rem' }}>PeerLink</h1>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+    <>
+      <a className="skip" href="#transfer">Skip to transfer</a>
+      <header className="topbar">
+        <div className="wrap bar">
+          <div className="brand"><img src="/favicon.svg" width="38" height="38" alt="" />PeerLink</div>
+          <a className="history-link" href="#activity">Activity</a>
           <ThemeToggle theme={theme} toggleTheme={toggleTheme} />
+        </div>
+      </header>
+      <div className="wrap workspace">
+        <main id="transfer" tabIndex={-1}>
+          <div className="section-heading">
+            <h1 ref={heading} tabIndex={-1}>{title}</h1>
+            {store.roomId && <button onClick={handleCreateNew}>{isReceiveView ? 'Leave room' : 'End room'}</button>}
+          </div>
           <ConnectionStatus />
-        </div>
-
-        <div style={{ marginTop: 'auto' }}>
-          <TransferHistory />
-        </div>
-      </aside>
-
-      <main className="main-stage">
-        {!isReceiveView ? (
-          <div style={{ maxWidth: '800px', margin: '0 auto', width: '100%', animation: 'fadeIn 0.6s ease-out' }}>
-            {!store.roomId ? (
-              preparing ? <p role="status">Checking files for recovery…</p> : <DropZone onFilesSelected={handleCreateRoom} />
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
-                 {store.signalingOnline
-                   ? <SharePanel roomId={store.roomId} shareLink={shareLink} />
-                   : <p role="status">{store.peerState === 'connected' ? 'Signaling unavailable. Transfer channel open.' : 'Room link unavailable.'}</p>}
-                 <button onClick={handleCreateNew}>End room</button>
-                 {storageWarning && <p role="alert">Tab storage unavailable. Keep this tab open to finish sending.</p>}
-                 {store.peerState !== 'failed' && <ReselectFile />}
-                 <TransferProgress />
-              </div>
-            )}
-          </div>
-        ) : (
-          <div style={{ maxWidth: '600px', margin: 'var(--space-3xl) auto', width: '100%', textAlign: 'center', animation: 'fadeIn 0.6s ease-out' }}>
-            <div className="card glass" style={{ padding: 'var(--space-2xl)' }}>
-              <h2 style={{ fontSize: '1.75rem', marginBottom: 'var(--space-md)' }}>Receiving Files</h2>
-              <p style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-xl)' }}>
-                {store.peerState === 'connected'
-                  ? (transferStatus === 'idle' ? 'Connected to sender. Waiting for files...' : 'Connected to sender.')
-                  : store.peerState === 'failed' ? 'Unable to join room.' : 'Waiting for the sender...'}
-              </p>
-              <TransferProgress />
-            </div>
-          </div>
-        )}
-
-        <div style={{ marginTop: 'auto' }}>
           <ErrorPanel onRetry={handleRetry} onCreateNew={handleCreateNew} />
-        </div>
-      </main>
-    </div>
+          {invitation ? (
+            <section className="card stack">
+              <ArrowDownToLine size={32} className="accent" />
+              <h2>Do you trust the sender?</h2>
+              <p>Accept to receive all files in this room. PeerLink keeps copies in this browser and requests automatic downloads for files below 100 MiB.</p>
+              <p>Your peer may see your network address. A relay may carry encrypted traffic.</p>
+              <p>{'showSaveFilePicker' in window ? 'Large files need enough free browser storage.' : 'This browser can receive files up to 256 MiB each.'}</p>
+              <div className="actions">
+                <button className="primary" onClick={() => setAccepted(true)}>Accept files</button>
+                <a href="/">Decline</a>
+              </div>
+            </section>
+          ) : isReceiveView ? (
+            <>
+              {transferStatus === 'idle' && store.peerState !== 'failed' && (
+                <p role="status">{store.peerState === 'connected' ? 'Connected. Waiting for files…' : 'Waiting for the sender…'}</p>
+              )}
+              <TransferProgress />
+            </>
+          ) : !store.roomId ? (
+            <>
+              <p className="intro">Share with one person using a private link or QR code.</p>
+              {preparing ? <p className="card" role="status">Checking files for recovery…</p> : <DropZone onFilesSelected={handleCreateRoom} />}
+              <div className="hint-row"><LockKeyhole size={17} />
+                <span>Encrypted in transit. A relay may carry traffic. PeerLink’s server never stores your files.</span>
+              </div>
+              <details className="guide">
+                <summary>How sharing works</summary>
+                <ol>
+                  <li>Choose files and wait for PeerLink to check them.</li>
+                  <li>Send the link to one trusted person. The first person to accept gets the receiver slot.</li>
+                  <li>Keep both tabs open until delivery is confirmed. The receiver can save verified files from Activity.</li>
+                </ol>
+                <p>Available browser storage limits file size. Receivers without a streaming file picker can accept up to 256 MiB per file.</p>
+              </details>
+            </>
+          ) : (
+            <>
+              {store.signalingOnline
+                ? <SharePanel shareLink={shareLink} />
+                : <p role="status">{store.peerState === 'connected' ? 'Signaling unavailable. Transfer channel open.' : 'Room link unavailable.'}</p>}
+              {storageWarning && <p role="alert">Tab storage unavailable. Keep this tab open to finish sending.</p>}
+              {store.peerState !== 'failed' && <ReselectFile />}
+              <TransferProgress />
+            </>
+          )}
+          {store.roomId && <div className="hint-row"><ShieldCheck size={18} />
+            <span>Keep this tab open. If disconnected, return within 90 seconds to resume.</span>
+          </div>}
+        </main>
+        <aside id="activity" tabIndex={-1} aria-label="Activity">
+          <TransferHistory />
+          {isReceiveView && <a className="home" href="/" target="_blank" rel="noopener">Send files in a new tab <ArrowUpRight size={16} /></a>}
+        </aside>
+      </div>
+    </>
   );
 }
 

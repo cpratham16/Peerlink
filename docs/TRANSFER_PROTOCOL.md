@@ -1,6 +1,8 @@
 # PeerLink transfer protocol v1
 
-Use the same M4 client on both ends. The v1 framing is unchanged, but file identity and resume request fields are now required. Start a fresh room after upgrading from M3. The sender owns a sequential queue and opens one reliable, ordered WebRTC DataChannel. The receiver owns the IndexedDB records. Signaling messages never carry file contents.
+Use the same current client on both ends. The v1 framing is unchanged, but file identity and resume request fields are now required. Start a fresh room after upgrading from M3. The sender owns a sequential queue and opens one reliable, ordered WebRTC DataChannel. The receiver owns the IndexedDB records. Signaling messages never carry file contents.
+
+The receiver accepts the room before joining. The same tab can reconnect with its previously accepted session credential. The first accepted participant holds the receiver slot.
 
 ## Wire format
 
@@ -30,7 +32,9 @@ Control messages are UTF-8 JSON objects with numeric `version: 1`, a lowercase U
 | 1 MiB to below 100 MiB | SHA-256 of the concatenated eight-character lowercase CRC32 values in index order |
 | 100 MiB and above | Merkle root of SHA-256 chunk hashes using the existing tree implementation |
 
-The receiver also verifies the source fingerprint against the committed bytes, independently of chunk geometry. These checks detect transfer errors. The receiver confirms a verified local copy is ready to save. A receipt cannot prove the user saved a file to disk. Files below 100 MiB also trigger an automatic download attempt. Session History retains the verified bytes in browser storage until removed or evicted. Choose **Save** to write another copy or **Delete stored copy** to free space. The file picker streams from storage. Browsers without a file picker use a Blob up to 256 MiB and reject larger transfers before receiving data.
+The receiver also verifies the source fingerprint against the committed bytes, independently of chunk geometry. These checks detect transfer errors. The receiver confirms a verified local copy is ready to save. A receipt cannot prove the user saved a file to disk. Files below 100 MiB also trigger an automatic download attempt. Activity retains the verified bytes in browser storage until removed or evicted. Choose **Save** to write another copy or **Delete stored copy** to free space. The file picker streams from storage. Browsers without a file picker use a Blob up to 256 MiB and reject larger transfers before receiving data.
+
+After a matching acknowledgment, the sender records a local receipt containing the transfer ID, filename, size, time and delivery state. The latest 50 sent receipts are retained. The live queue keeps up to 50 terminal items plus pending work. Terminal items release source File references. These limits never remove receiver bytes. Activity displays five rows per page.
 
 ## Recovery
 

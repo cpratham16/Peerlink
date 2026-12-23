@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
-const { readFile } = require('node:fs/promises');
+const { AxeBuilder } = require('@axe-core/playwright');
+const { readFile, writeFile } = require('node:fs/promises');
 
 async function prepare(page, credentialsReady = Promise.resolve()) {
   // Local host candidates suffice. Keep the real HTTP response but avoid contacting external relays.
@@ -34,15 +35,75 @@ async function prepare(page, credentialsReady = Promise.resolve()) {
   });
 }
 
+async function accept(page, url) {
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Accept files' }).click();
+}
+
 async function share(page, bytes) {
   await prepare(page);
   await page.goto('/');
   const created = page.waitForResponse(r => r.url().endsWith('/api/rooms'));
-  await page.locator('input[type=file]').setInputFiles((Array.isArray(bytes) ? bytes : [bytes])
+  await page.locator('input[type=file]').setInputFiles(typeof bytes === 'string' ? bytes : (Array.isArray(bytes) ? bytes : [bytes])
     .map(buffer => ({ name: 'sample.bin', mimeType: 'application/octet-stream', buffer })));
   const { shareLink } = await (await created).json();
   await expect(page.getByText('WAITING', { exact: true })).toBeVisible();
   return shareLink;
+}
+
+if (process.env.PEERLINK_PROFILE === '1') {
+  test('profile local transfer', async ({ page, browser }, info) => {
+    const receiver = await browser.newPage();
+    for (const peer of [page, receiver]) {
+      await peer.addInitScript(() => {
+        const stats = window.profile = { commits: [], stalls: [], writes: [], reads: [], heap: [] };
+        window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+          supportsFiber: true, renderers: new Map(), inject(renderer) { this.renderers.set(1, renderer); return 1; },
+          onCommitFiberRoot() { stats.commits.push(Date.now()); },
+          onCommitFiberUnmount() {},
+        };
+        new PerformanceObserver(list => {
+          for (const task of list.getEntries()) stats.stalls.push([performance.timeOrigin + task.startTime, task.duration]);
+        }).observe({ type: 'longtask' });
+        setInterval(() => stats.heap.push([Date.now(), performance.memory.usedJSHeapSize]), 50);
+        const transaction = IDBDatabase.prototype.transaction;
+        IDBDatabase.prototype.transaction = function (...args) {
+          const tx = transaction.apply(this, args);
+          const started = Date.now();
+          if (tx.mode === 'readwrite' && tx.objectStoreNames.contains('chunks')) {
+            tx.addEventListener('complete', () => stats.writes.push([started, Date.now() - started]));
+          }
+          if (tx.mode === 'readonly' && tx.objectStoreNames.contains('transfers')) stats.reads.push(started);
+          return tx;
+        };
+        const send = RTCDataChannel.prototype.send;
+        RTCDataChannel.prototype.send = function (raw) {
+          if (typeof raw === 'string') stats[JSON.parse(raw).type] = Date.now();
+          return send.call(this, raw);
+        };
+      });
+    }
+    const size = 24;
+    const path = info.outputPath('profile.bin');
+    await writeFile(path, Buffer.alloc(size * 1024 ** 2, 90));
+    const link = await share(page, path);
+    await prepare(receiver);
+    await accept(receiver, new URL(link, page.url()).href);
+    await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible({ timeout: 30000 });
+    const [a, b] = await Promise.all([page, receiver].map(p => p.evaluate(() => window.profile)));
+    const inside = t => t >= a['file-metadata'] && t <= b.ack;
+    const seconds = (b.ack - a['file-metadata']) / 1000;
+    function report(stats) {
+      const times = key => stats[key].filter(([t]) => inside(t)).map(([, n]) => n);
+      const commits = stats.commits.filter(inside).length;
+      const writes = times('writes');
+      return { commits, commitsPerSec: commits / seconds, reads: stats.reads.filter(inside).length,
+        writes: writes.length, avgWrite: writes.reduce((s, n) => s + n, 0) / writes.length,
+        maxWrite: Math.max(0, ...writes), stalls: times('stalls'), peakHeapMiB: Math.max(...times('heap')) / 1024 ** 2 };
+    }
+    console.log(JSON.stringify({ chrome: browser.version(), seconds, MiBps: size / seconds, sender: report(a), receiver: report(b) }));
+    await receiver.close();
+  });
 }
 
 test('exact file delivery, occupied room, signaling reconnect and peer rebuild', async ({ page, browser }) => {
@@ -52,7 +113,7 @@ test('exact file delivery, occupied room, signaling reconnect and peer rebuild',
   const { promise, resolve } = Promise.withResolvers();
   await prepare(receiver, promise);
   const download = receiver.waitForEvent('download');
-  await receiver.goto(new URL(link, page.url()).href);
+  await accept(receiver, new URL(link, page.url()).href);
   await expect(receiver.getByText('CONNECTING', { exact: true })).toBeVisible();
   expect(await receiver.evaluate(() => window.signals.length)).toBe(0);
   resolve();
@@ -61,7 +122,7 @@ test('exact file delivery, occupied room, signaling reconnect and peer rebuild',
 
   const extra = await browser.newPage();
   await prepare(extra);
-  await extra.goto(new URL(link, page.url()).href);
+  await accept(extra, new URL(link, page.url()).href);
   await expect(extra.getByText('Room full', { exact: true })).toBeVisible();
   await extra.close();
 
@@ -92,7 +153,7 @@ test('exact file delivery, occupied room, signaling reconnect and peer rebuild',
 
 test('invalid invite fails with an actionable error', async ({ page }) => {
   await prepare(page);
-  await page.goto('/receive/00000000-0000-4000-8000-000000000001');
+  await accept(page, '/receive/00000000-0000-4000-8000-000000000001');
   await expect(page.getByRole('alert')).toContainText('Room Not Found');
   await page.getByRole('button', { name: 'Create New Room' }).click();
   await expect(page.getByText('Drag & drop files here')).toBeVisible();
@@ -119,7 +180,7 @@ async function delayedReceiver(browser, link, holdAck = false) {
   await prepare(receiver, gate.promise);
   const downloads = [];
   receiver.on('download', download => downloads.push(download));
-  await receiver.goto(link);
+  await accept(receiver, link);
   await receiver.evaluate(async holdAck => {
     const { db } = await import('/src/services/TransferDatabase.ts');
     const transaction = db.transaction.bind(db);
@@ -153,7 +214,7 @@ test('three files wait for persistence and a matching receipt, including empty a
   const files = [Buffer.from('first'), Buffer.alloc(0), Buffer.alloc(2 * 1024 ** 2 + 13, 173)];
   const link = await share(page, files);
   const { receiver, downloads } = await delayedReceiver(browser, new URL(link, page.url()).href, true);
-  const waiting = page.getByText('Waiting for receiver confirmation…');
+  const waiting = page.getByText('Waiting for receiver confirmation…', { exact: true });
   await expect(waiting).toBeVisible();
   await expect(page.getByText('• waiting')).toHaveCount(2);
   expect(downloads).toHaveLength(0);
@@ -186,7 +247,7 @@ for (const action of ['sender cancel', 'receiver cancel', 'storage failure']) {
       await expect(page.getByText('• cancelled')).toHaveCount(2);
       await receiver.evaluate(() => window.releaseWrite());
     }
-    await expect(page.getByText('Delivery confirmed by receiver')).toBeVisible();
+    await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
     await expect(page.getByText('• completed')).toHaveCount(1);
     if (action === 'storage failure') await expect(page.getByText('• failed')).toHaveCount(1);
     await expect.poll(() => downloads.length).toBe(1);
@@ -221,8 +282,8 @@ test('a replacement channel resumes at the first uncommitted index', async ({ pa
     };
   });
   const file = receiver.waitForEvent('download');
-  await receiver.goto(new URL(link, page.url()).href);
-  await expect(page.getByText('Delivery confirmed by receiver')).toBeVisible({ timeout: 30000 });
+  await accept(receiver, new URL(link, page.url()).href);
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible({ timeout: 30000 });
   expect(await receiver.evaluate(() => window.interrupted)).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.connections.length)).toBeGreaterThan(1);
   const indices = await page.evaluate(() => window.sentIndices);
@@ -238,7 +299,7 @@ test('a lost final receipt is confirmed after reconnect without a second downloa
   await receiver.evaluate(() => window.releaseWrite());
   await receiver.waitForFunction(() => !!window.releaseAck);
   await receiver.evaluate(() => window.connections.at(-1).close());
-  await expect(page.getByText('Delivery confirmed by receiver')).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible({ timeout: 30000 });
   expect(await receiver.evaluate(() => window.responses)).toEqual(['ready', 'ack', 'ready', 'ack']);
   expect(downloads).toHaveLength(1);
   expect(await readFile(await downloads[0].path())).toEqual(expected);
@@ -269,7 +330,7 @@ for (const reload of ['receiver', 'sender', 'both']) {
     });
     const downloads = [];
     receiver.on('download', download => downloads.push(download));
-    await receiver.goto(new URL(link, page.url()).href);
+    await accept(receiver, new URL(link, page.url()).href);
     await receiver.waitForFunction(() => !!sessionStorage.checkpoint);
     const checkpoint = await receiver.evaluate(() => Number(sessionStorage.checkpoint));
     if (reload === 'both') await Promise.all([page.reload(), receiver.reload()]);
@@ -323,14 +384,14 @@ test('insufficient storage pauses before intake and permits a manual retry', asy
   await receiver.addInitScript(() => {
     navigator.storage.estimate = async () => ({ usage: 50, quota: window.freed ? 1000 : 51 });
   });
-  await receiver.goto(new URL(link, page.url()).href);
+  await accept(receiver, new URL(link, page.url()).href);
   await expect(receiver.getByText(/more browser storage/)).toBeVisible();
   await expect(page.getByText(/Receiver storage is full/)).toBeVisible();
   expect(await receiver.evaluate(async () => (await import('/src/services/TransferDatabase.ts')).db.chunks.count())).toBe(0);
   const download = receiver.waitForEvent('download');
   await receiver.evaluate(() => { window.freed = true; });
   await page.getByRole('button', { name: 'Retry transfer' }).click();
-  await expect(page.getByText('Delivery confirmed by receiver')).toBeVisible();
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
   expect(await readFile(await (await download).path())).toEqual(bytes);
   await receiver.close();
 });
@@ -341,7 +402,7 @@ test('quota error after a checkpoint retains committed bytes for retry', async (
   const receiver = await browser.newPage();
   const gate = Promise.withResolvers();
   await prepare(receiver, gate.promise);
-  await receiver.goto(new URL(link, page.url()).href);
+  await accept(receiver, new URL(link, page.url()).href);
   await receiver.evaluate(async () => {
     const { db } = await import('/src/services/TransferDatabase.ts');
     const write = db.chunks.bulkPut.bind(db.chunks);
@@ -363,7 +424,7 @@ test('quota error after a checkpoint retains committed bytes for retry', async (
   await expect(page.getByText(/Receiver storage is full/)).toBeVisible();
   const download = receiver.waitForEvent('download');
   await page.getByRole('button', { name: 'Retry transfer' }).click();
-  await expect(page.getByText('Delivery confirmed by receiver')).toBeVisible();
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
   expect(await receiver.evaluate(() => window.missing[0].start === window.committed)).toBe(true);
   expect((await readFile(await (await download).path())).equals(bytes)).toBe(true);
   await receiver.close();
@@ -374,10 +435,10 @@ test('save survives reload, picker cancellation, failed write and fallback downl
   const link = await share(page, bytes);
   const receiver = await browser.newPage();
   await prepare(receiver);
-  await receiver.goto(new URL(link, page.url()).href);
-  await expect(page.getByText('Delivery confirmed by receiver')).toBeVisible();
+  await accept(receiver, new URL(link, page.url()).href);
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
   await receiver.reload();
-  await expect(receiver.getByText('File ready to save')).toBeVisible();
+  await expect(receiver.getByText('File ready to save', { exact: true })).toBeVisible();
   await receiver.evaluate(() => {
     let calls = 0;
     window.output = [];
@@ -417,8 +478,8 @@ test('a second tab cannot discard a copy during a real streaming write', async (
   const context = await browser.newContext();
   const receiver = await context.newPage();
   await prepare(receiver);
-  await receiver.goto(new URL(link, page.url()).href);
-  await expect(page.getByText('Delivery confirmed by receiver')).toBeVisible();
+  await accept(receiver, new URL(link, page.url()).href);
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
   const other = await context.newPage();
   await prepare(other);
   await other.goto('/');
@@ -460,8 +521,8 @@ test('a sender reload before pairing restores the invite and a waiting file', as
   const receiver = await browser.newPage();
   await prepare(receiver);
   const download = receiver.waitForEvent('download');
-  await receiver.goto(new URL(link, page.url()).href);
-  await expect(page.getByText('Delivery confirmed by receiver')).toBeVisible();
+  await accept(receiver, new URL(link, page.url()).href);
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
   expect(await readFile(await (await download).path())).toEqual(bytes);
   await page.getByRole('button', { name: 'End room' }).click();
   await expect(page.getByText('Drag & drop files here')).toBeVisible();
@@ -492,7 +553,7 @@ if (process.env.PEERLINK_LARGE_TESTS === '1') {
       await expect(page.getByText('WAITING', { exact: true })).toBeVisible();
       const receiver = await browser.newPage();
       await prepare(receiver);
-      await receiver.goto(new URL(shareLink, page.url()).href);
+      await accept(receiver, new URL(shareLink, page.url()).href);
       await expect(page.getByText(/• (completed|failed)/)).toHaveCount(3, { timeout: 720_000 });
       await expect(page.getByText('• completed')).toHaveCount(3);
       const sizes = await receiver.evaluate(async () => {
@@ -519,3 +580,87 @@ if (process.env.PEERLINK_LARGE_TESTS === '1') {
     });
   }
 }
+
+async function audit(page) {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  expect(violations.map(v => [v.id, v.nodes.map(n => [n.target, n.failureSummary])])).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
+
+async function tabTo(page, element) {
+  for (let count = 0; count < 20; count++) {
+    if (await element.evaluate(node => document.activeElement === node)) return;
+    await page.keyboard.press('Tab');
+  }
+  await expect(element).toBeFocused();
+}
+
+test('accessible mobile and desktop layout in both themes', async ({ page }, info) => {
+  await prepare(page);
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  const choose = page.getByRole('button', { name: 'Choose files' });
+  await expect(choose).toBeVisible();
+  await audit(page);
+  await page.screenshot({ path: info.outputPath('desktop.png'), fullPage: true });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
+  expect(await choose.evaluate(node => getComputedStyle(node).transitionDuration)).toBe('0s');
+  await audit(page);
+  await page.screenshot({ path: info.outputPath('mobile.png'), fullPage: true });
+  await page.getByRole('link', { name: 'Activity' }).click();
+  await expect(page.getByRole('complementary')).toBeFocused();
+});
+
+test('accessible keyboard transfer needs consent and saves a long, empty filename', async ({ page, browser }, info) => {
+  test.setTimeout(90000);
+  await prepare(page);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto('/');
+  const name = 'Quarterly-' + 'report'.repeat(30) + '.txt';
+  const choose = page.getByRole('button', { name: 'Choose files' });
+  await tabTo(page, choose);
+  const picker = page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');
+  const created = page.waitForResponse(response => response.url().endsWith('/api/rooms'));
+  await (await picker).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.alloc(0) });
+  const { shareLink } = await (await created).json();
+  await expect(page.getByRole('heading', { name: 'Share your files' })).toBeFocused();
+  await expect(page.getByText('WAITING', { exact: true })).toBeVisible();
+  await tabTo(page, page.getByRole('button', { name: 'Copy Link' }));
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('test'); }; });
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Private invite link' })).toBeFocused();
+  await expect(page.getByText(/Copy the selected link/)).toBeVisible();
+  await audit(page);
+  await page.screenshot({ path: info.outputPath('invite.png'), fullPage: true });
+  const context = await browser.newContext({ viewport: { width: 360, height: 780 }, colorScheme: 'dark' });
+  const receiver = await context.newPage();
+  await prepare(receiver);
+  await receiver.addInitScript(() => { window.showSaveFilePicker = undefined; });
+  await receiver.goto(new URL(shareLink, page.url()).href);
+  const acceptButton = receiver.getByRole('button', { name: 'Accept files' });
+  await expect(acceptButton).toBeVisible();
+  await audit(receiver);
+  expect(await receiver.evaluate(() => window.signals.length)).toBe(0);
+  await tabTo(receiver, acceptButton);
+  const auto = receiver.waitForEvent('download');
+  await receiver.keyboard.press('Space');
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
+  await expect(receiver.getByRole('progressbar')).toHaveAttribute('value', '100');
+  await expect(page.getByText('Sent · 0 B')).toBeVisible();
+  await expect(receiver.getByText('Ready to save · 0 B')).toBeVisible();
+  await expect(receiver.getByText('Direct connection')).toBeVisible();
+  await audit(page);
+  await audit(receiver);
+  await receiver.screenshot({ path: info.outputPath('received.png'), fullPage: true });
+  expect((await readFile(await (await auto).path())).length).toBe(0);
+  await tabTo(receiver, receiver.getByRole('button', { name: 'Save', exact: true }));
+  const download = receiver.waitForEvent('download');
+  await receiver.keyboard.press('Enter');
+  expect((await readFile(await (await download).path())).length).toBe(0);
+  await context.close();
+});

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useConnectionStore } from '../../store/useConnectionStore';
 import styles from './ErrorPanel.module.css';
 
@@ -9,6 +10,8 @@ interface ErrorPanelProps {
 export function ErrorPanel({ onRetry, onCreateNew }: ErrorPanelProps) {
   const { error, peerState } = useConnectionStore();
 
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (error) panel.current?.focus(); }, [error]);
   if (!error || (peerState !== 'failed' && peerState !== 'disconnected')) {
     return null;
   }
@@ -54,7 +57,7 @@ export function ErrorPanel({ onRetry, onCreateNew }: ErrorPanelProps) {
       default:
         return {
           heading: "Something Went Wrong",
-          body: "An unexpected error occurred. Please try again.",
+          body: error.message !== 'GENERIC_ERROR' ? error.message : "Check your network connection and browser storage, then try again.",
           actionLabel: "Try Again",
           actionFn: onRetry
         };
@@ -64,12 +67,12 @@ export function ErrorPanel({ onRetry, onCreateNew }: ErrorPanelProps) {
   const content = getErrorContent();
 
   return (
-    <div className={styles.errorPanel} role="alert">
+    <div className={styles.errorPanel} ref={panel} tabIndex={-1} role="alert">
       <div className={styles.iconWrapper}>
-        <span className={styles.icon}>⚠</span>
+        <span aria-hidden="true" className={styles.icon}>⚠</span>
       </div>
       <div className={styles.content}>
-        <h3 className={styles.heading}>{content.heading}</h3>
+        <h2 className={styles.heading}>{content.heading}</h2>
         <p className={styles.body}>{content.body}</p>
         <button className={styles.actionButton} onClick={content.actionFn}>
           {content.actionLabel}

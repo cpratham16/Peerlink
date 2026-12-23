@@ -11,9 +11,10 @@ export const TransferQueue = () => {
 
   return (
     <div className={styles.queueContainer}>
-      <h3 className={styles.queueTitle}>Transfer Queue ({queue.length})</h3>
+      <h2 className={styles.queueTitle}>Transfer queue · {queue.filter(entry => entry.status === 'completed').length} of {queue.length} delivered</h2>
       <ul className={styles.queueList}>
         {queue.map((item) => {
+          const name = item.file?.name || item.source?.fileName || item.metadata?.fileName || 'Unknown file';
           const isActive = item.id === activeTransferId;
           const isPending = item.status === 'waiting' || item.status === 'preparing';
           const isDone = item.status === 'completed' || item.status === 'history';
@@ -27,7 +28,7 @@ export const TransferQueue = () => {
             >
               <div className={styles.itemInfo}>
                 <div className={styles.fileName}>
-                  {item.file?.name || item.source?.fileName || item.metadata?.fileName || 'Unknown File'}
+                  <bdi>{name}</bdi>
                 </div>
                 <div className={styles.fileMeta}>
                   {formatBytes(item.metadata?.fileSize || item.file?.size || item.source?.fileSize || 0)}
@@ -46,11 +47,14 @@ export const TransferQueue = () => {
                 {isDone && <span className={styles.doneIcon}>✓</span>}
                 {isFailed && <span className={styles.failedIcon}>✗</span>}
 
+                {item.status === 'failed' && item.direction === 'send' && !isActive &&
+                  <button aria-label={'Retry ' + name} onClick={() => useTransferStore.getState().resend(item.id)}>Retry</button>}
                 {canCancel && (
                   <button
                     className={styles.cancelBtn}
                     onClick={() => cancelTransfer(item.id)}
                     title="Cancel transfer"
+                    aria-label={'Cancel transfer of ' + name}
                   >
                     ×
                   </button>

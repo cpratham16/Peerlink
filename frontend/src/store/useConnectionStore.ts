@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import type { PeerConnectionState, ErrorCode } from '../types/signaling';
 
 interface ConnectionState {
+  route: 'Direct' | 'Relayed' | null;
   peerState: PeerConnectionState;
   roomId: string | null;
   isInitiator: boolean;
@@ -14,7 +15,7 @@ interface ConnectionState {
 }
 
 export const initialConnection: ConnectionState = {
-  peerState: 'idle', roomId: null, isInitiator: false, transfer: null,
+  route: null, peerState: 'idle', roomId: null, isInitiator: false, transfer: null,
   signalingOnline: false, fallback: false, error: null,
 };
 

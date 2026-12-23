@@ -1,5 +1,6 @@
 import { useTransferStore } from '../store/useTransferStore';
 import type { Control, FileMetadata, TransferItem } from '../types/transfer';
+import { recordDelivery } from './TransferDatabase';
 import { getChunkTier } from './ChunkingService';
 import { FileCheck } from './VerificationService';
 import {
@@ -127,6 +128,8 @@ export class Sender {
       await this.send(next, controller.signal);
       controller.signal.throwIfAborted();
       store().finish(next.id, 'completed');
+      const source = next.source!;
+      void recordDelivery(next.id, source.fileName, source.fileSize).catch(() => store().historyFailed());
     } catch (error) {
       const outcome = this.job.outcome ?? (this.channel.readyState === 'open' ? 'failed' : 'paused');
       if (!this.job.outcome && outcome === 'failed') this.notify(next.id, 'error');
@@ -156,6 +159,14 @@ export class Sender {
     const meta = validateReady(offer, ready);
     store().begin(meta, 'send');
     const integrity = new FileCheck(getChunkTier(file.size));
+    let restoredBytes = meta.fileSize;
+    let restoredChunks = meta.totalChunks;
+    for (const { start, end } of ready.missing) {
+      restoredBytes -= (end - start) * meta.chunkSize + lengthAt(meta, end);
+      restoredChunks -= end - start + 1;
+    }
+    if (restoredChunks) store().progress(id, restoredBytes, restoredChunks, true);
+    let queued = restoredBytes;
     let range = 0;
     let sent = 0;
     for (let index = 0; index < meta.totalChunks; index++) {
@@ -183,8 +194,9 @@ export class Sender {
           signal.throwIfAborted();
           check(stored.type === 'stored' && stored.count === sent, 'Invalid storage checkpoint');
         } else send();
+        queued += length;
+        store().progress(id, queued, restoredChunks + sent);
       }
-      store().progress(id, offset + length, index + 1);
     }
     store().completing(id);
     const rootHash = await integrity.finish();

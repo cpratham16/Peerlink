@@ -1,128 +1,14 @@
-.queueContainer {
-  margin-top: 1.5rem;
-  width: 100%;
-  background: var(--bg-surface);
-  border-radius: var(--radius-xl);
-  border: 1px solid var(--border-subtle);
-  overflow: hidden;
-  box-shadow: var(--shadow-ambient);
-}
-
-.queueTitle {
-  margin: 0;
-  padding: var(--space-lg) var(--space-xl);
-  font-family: var(--font-display);
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-well);
-  letter-spacing: -0.01em;
-}
-
-.queueList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  max-height: 400px;
-  overflow-y: auto;
-}
-
-.queueItem {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--space-lg) var(--space-xl);
-  border-bottom: 1px solid var(--border-subtle);
-  transition: all 0.2s;
-}
-
-.queueItem:last-child {
-  border-bottom: none;
-}
-
-.queueItem:hover {
-  background: rgba(255, 255, 255, 0.01);
-}
-
-.queueItem.active {
-  background: rgba(99, 102, 241, 0.05);
-  box-shadow: inset 2px 0 0 var(--accent-primary);
-}
-
-.itemInfo {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow: hidden;
-}
-
-.fileName {
-  font-weight: 600;
-  font-size: 1rem;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.fileMeta {
-  font-size: 0.8125rem;
-  color: var(--text-tertiary);
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.statusBadge {
-  text-transform: uppercase;
-  font-size: 0.7rem;
-  letter-spacing: 0.05em;
-  font-weight: 700;
-}
-
-.statusBadge.waiting { color: var(--text-tertiary); }
-.statusBadge.transferring { color: var(--accent-secondary); }
-.statusBadge.completed, .statusBadge.history { color: var(--status-connected); }
-.statusBadge.failed, .statusBadge.cancelled { color: var(--status-failed); }
-
-.itemActions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xl);
-}
-
-.progress {
-  font-family: var(--font-mono);
-  font-size: 0.875rem;
-  font-weight: 700;
-  color: var(--accent-primary);
-}
-
-.doneIcon {
-  color: var(--status-connected);
-}
-
-.failedIcon {
-  color: var(--status-failed);
-}
-
-.cancelBtn {
-  background: var(--bg-well);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-tertiary);
-  width: 28px;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.cancelBtn:hover {
-  border-color: var(--status-failed);
-  color: var(--status-failed);
-  transform: scale(1.1);
-}
+.queueContainer { background: var(--bg-surface); border-radius: 18px; border: 1px solid var(--border-subtle); }
+.queueTitle { font-size: 1rem; padding: 1.2rem; }
+.queueList { list-style: none; padding: 0; max-height: 26rem; overflow-y: auto; }
+.queueItem { margin: 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; padding: 1rem; border-top: 1px solid var(--border-subtle); }
+.active { background: var(--tint); }
+.itemInfo { min-width: 0; flex: 1 1 8rem; }
+.fileName { font-size: .94rem; font-weight: 600; }
+.fileMeta, .itemActions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.fileMeta { font-size: .84rem; color: var(--text-secondary); }
+.statusBadge { text-transform: capitalize; }
+.completed, .doneIcon { color: var(--success-color); }
+.failed, .failedIcon { color: var(--status-failed); }
+.cancelBtn { font-size: 1.3rem; padding: 0; }
+.progress { font-variant-numeric: tabular-nums; }

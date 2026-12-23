@@ -12,17 +12,18 @@ export function cancelTransfer(id: string) {
 
 export function useFileTransfer() {
   const transfer = useConnectionStore(s => s.transfer);
-  const queue = useTransferStore(s => s.queue);
   const id = useTransferStore(s => s.activeTransferId);
   const startTransfer = useTransferStore(s => s.enqueueFiles);
-  const current = queue.find(item => item.id === id);
-  const transferStatus = current?.status ?? 'idle';
-  const waiting = queue.find(item => item.status === 'waiting');
-  const ready = !!(current?.status === 'paused' ? current.file && !current.error : waiting?.file);
+  const transferStatus = useTransferStore(s => s.queue.find(item => item.id === id)?.status ?? 'idle');
+  const nextId = useTransferStore(s => s.queue.find(item => item.status === 'waiting')?.id);
+  const ready = useTransferStore(s => {
+    const next = s.queue.find(item => item.id === (transferStatus === 'paused' ? id : nextId));
+    return !!next?.file && !next.error;
+  });
 
   useEffect(() => {
     if (transfer instanceof Sender) void transfer.pump();
-  }, [transfer, id, transferStatus, ready, waiting?.id]);
+  }, [transfer, id, transferStatus, ready, nextId]);
 
   return { startTransfer, transferStatus };
 }

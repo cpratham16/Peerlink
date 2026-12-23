@@ -15,15 +15,15 @@ progress:
 # PeerLink — Project State
 
 **Version:** v1.0
-**Status:** M4 reload and save recovery implemented
+**Status:** M5 performance and usability improvements implemented
 **Current Phase:** 7
-**Next action** — [M5 performance, usability and accessibility](../docs/IMPLEMENTATION_PLAN.md#m5--performance-usability-and-accessibility)
+**Next action** — [M6 deployment and release validation](../docs/IMPLEMENTATION_PLAN.md#m6--deployment-and-release-validation)
 
 ## Project Reference
 
 See the [audit](../docs/REPOSITORY_AUDIT.md) and [implementation plan](../docs/IMPLEMENTATION_PLAN.md).
 
-M4 passed the production build, lint, 43 frontend tests, 22 backend tests, 18 standard Chrome scenarios and nine optional boundary transfers. The browser suite checked reload, file reselection, quota handling, save recovery and cross-tab deletion during a streaming write. See [transfer validation](../docs/TRANSFER_PROTOCOL.md#validation). Live TURN, additional browser engines, physical devices and actual native picker writes still need release testing.
+The production build, lint, 52 frontend tests, 22 backend tests and 23 local browser scenarios passed. The [M5 report](../docs/validation/M5.md) records performance and keyboard, theme and viewport checks. The release matrix still needs manual screen-reader listening, physical phones, other engines, native save dialogs and live TURN validation.
 
 **Core value:** Browser-to-browser file transfer without application-server file storage.
 **Current focus:** Phase 07 — hardening-testing-polish

@@ -1,163 +1,84 @@
+import { CheckCircle2, FileText } from '../Icons';
 import { cancelTransfer } from '../../hooks/useFileTransfer';
-import { useTransferStore, initialProgress } from '../../store/useTransferStore';
+import { useTransferStore } from '../../store/useTransferStore';
+import { formatBytes, formatSpeed, formatEta } from '../../utils/formatters';
 import { TransferQueue } from '../TransferQueue/TransferQueue';
 import './TransferProgress.css';
 
-function formatSpeed(bytesPerSec: number): string {
-  if (bytesPerSec < 1024) return `${bytesPerSec.toFixed(0)} B/s`;
-  if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
-  return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
-}
-
-function formatEta(seconds: number): string {
-  if (!isFinite(seconds) || seconds <= 0) return '--:--';
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = Math.floor(seconds % 60);
-  if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+function failure(error: string | null) {
+  if (error?.includes('256 MiB')) return 'This browser can receive up to 256 MiB per file. Use a browser with a streaming file picker.';
+  if (error?.includes('timed out')) return 'The peer stopped responding. Check both connections before retrying.';
+  if (error?.includes('Checksum')) return 'The file did not pass verification. Ask the sender to send the original again.';
+  if (error?.includes('Receiver')) return 'The receiver could not store or verify the file. Check available space on their device.';
+  return 'The file could not be delivered. Check the connection, original file and available browser storage.';
 }
 
 export function TransferProgress() {
   const queue = useTransferStore((s) => s.queue);
-  const activeTransferId = useTransferStore((s) => s.activeTransferId);
-  const activeItem = queue.find((i) => i.id === activeTransferId);
-
-  // Overall queue metrics
-  const totalFiles = queue.length;
-  if (!activeItem) return totalFiles ? <TransferQueue /> : null;
-  const currentFileIndex = queue.indexOf(activeItem) + 1;
-  const onCancel = () => cancelTransfer(activeItem.id);
-  let content;
-  const status = activeItem.status;
-  const direction = activeItem.direction;
-  const fileMetadata = activeItem.metadata;
-  const progress = activeItem.progress || initialProgress;
-  const error = activeItem.error;
-  const verificationStatus = activeItem.verificationStatus;
-
-  if (status === 'completed' || status === 'history') {
-    content = (
-      <div className="transfer-progress__complete">
-        <div className="transfer-progress__complete-icon verification-success">✓</div>
-        <div className="transfer-progress__complete-text">
-          {direction === 'send' ? 'Delivery confirmed by receiver' : 'File ready to save'}
-        </div>
-        {verificationStatus === 'verified' && (
-          <div className="transfer-progress__verification verification-success">
-            ✓ Integrity Verified
-          </div>
-        )}
-        {fileMetadata && (
-          <div className="transfer-progress__stat" style={{ marginTop: '8px' }}>
-            {fileMetadata.fileName} — {formatSize(fileMetadata.fileSize)}
-          </div>
-        )}
-      </div>
-    );
-  } else if (status === 'cancelled') {
-    content = <p role="status">Transfer cancelled</p>;
-  } else if (direction === 'send' && !activeItem.file && activeItem.source && !['cancelled', 'failed'].includes(status)) {
-    content = <p>Waiting for the original file.</p>;
-  } else if (status === 'paused') {
-    content = (
-      <>
-        <p role="status">{error || (direction === 'receive'
-          ? 'Transfer paused. Waiting for the sender…' : 'Transfer paused. Waiting for reconnection…')}</p>
-        {direction === 'receive' && <p>{formatSize(activeItem.committedBytes ?? 0)} stored on this device</p>}
-        {direction === 'send' && error &&
-          <button onClick={() => useTransferStore.getState().retry(activeItem.id)}>Retry transfer</button>}
-        {direction === 'send' && <button onClick={onCancel}>Cancel</button>}
-      </>
-    );
-  } else if (status === 'failed') {
-    content = <div role="alert">Transfer failed. {error}</div>;
-  } else {
-    // Bytes in the transport are distinct from final delivery.
-    const radius = 80;
-    const circumference = 2 * Math.PI * radius;
-    const offset = circumference - (progress.percentage / 100) * circumference;
-
-    content = (
-      <>
-        <div className="transfer-progress__header">
-          <div>
-            <div className="transfer-progress__filename">
-              {fileMetadata?.fileName || activeItem.file?.name || 'Preparing...'}
-            </div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-              {totalFiles > 1 ? `File ${currentFileIndex} of ${totalFiles}` : formatSize(progress.totalBytes)}
-            </div>
-          </div>
-          <div className="transfer-progress__direction">
-            {direction === 'send' ? 'Sending' : 'Receiving'}
-          </div>
-        </div>
-
-        <div className="transfer-progress__radial-container">
-          <div className="radial-progress">
-            <svg width="180" height="180">
-              <circle className="bg" cx="90" cy="90" r={radius} />
-              <circle
-                className="meter"
-                cx="90"
-                cy="90"
-                r={radius}
-                strokeDasharray={circumference}
-                strokeDashoffset={offset}
-              />
-            </svg>
-            <div className="radial-progress__text">
-              <span className="radial-progress__percentage">{progress.percentage}%</span>
-              <span className="radial-progress__label">Syncing</span>
-            </div>
-          </div>
-
-          <div className="transfer-progress__stats-grid">
-            <div className="transfer-progress__stat-card">
-              <span className="transfer-progress__stat-label">Speed</span>
-              <span className="transfer-progress__stat-value">{formatSpeed(progress.speed)}</span>
-            </div>
-            <div className="transfer-progress__stat-card">
-              <span className="transfer-progress__stat-label">Remaining</span>
-              <span className="transfer-progress__stat-value">{formatEta(progress.eta)}</span>
-            </div>
-            <div className="transfer-progress__stat-card">
-              <span className="transfer-progress__stat-label">{direction === 'send' ? 'Queued' : 'Received'}</span>
-              <span className="transfer-progress__stat-value">{formatSize(progress.bytesTransferred)}</span>
-            </div>
-            <div className="transfer-progress__stat-card">
-              <span className="transfer-progress__stat-label">Mode</span>
-              <span className="transfer-progress__stat-value">P2P Direct</span>
-            </div>
-          </div>
-
-          {direction === 'receive' && <p>{formatSize(activeItem.committedBytes ?? 0)} stored on this device</p>}
-          {status === 'completing' && (
-            <p role="status">{direction === 'send' ? 'Waiting for receiver confirmation…' : 'Verifying integrity…'}</p>
-          )}
-          <div className="transfer-progress__active-actions">
-            <button className="transfer-progress__cancel" onClick={onCancel}>Cancel</button>
-          </div>
-        </div>
-      </>
-    );
-  }
-
+  const activeId = useTransferStore((s) => s.activeTransferId);
+  const active = queue.find(entry => entry.id === activeId);
+  if (!active) return queue.length ? <TransferQueue /> : null;
+  const { id, status, direction, progress, metadata, source, error } = active;
+  const name = metadata?.fileName ?? source?.fileName ?? 'File';
+  const total = metadata?.fileSize ?? source?.fileSize ?? 0;
+  const send = direction === 'send';
+  const complete = status === 'completed';
+  const transferring = status === 'transferring';
+  const verifying = status === 'completing';
+  const paused = status === 'paused';
+  const failed = status === 'failed';
+  const pending = transferring || verifying || status === 'preparing';
+  const reselect = send && !active.file && (paused || status === 'waiting');
+  const percent = complete ? 100 : progress.percentage;
+  const label = complete ? (send ? 'Delivery confirmed by receiver' : 'File ready to save')
+    : failed ? 'Transfer failed' : status === 'cancelled' ? 'Transfer cancelled'
+    : reselect ? 'Waiting for the original file'
+    : paused ? 'Transfer paused' : verifying ? (send ? 'Waiting for receiver confirmation…' : 'Verifying integrity…')
+    : transferring ? (send ? 'Sending' : 'Receiving') : 'Preparing transfer';
+  const milestone = transferring ? ' · ' + Math.floor(percent / 25) * 25 + '%' : '';
   return (
-    <div className="transfer-progress-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%' }}>
-      <div className="transfer-progress">
-        {content}
-      </div>
-
-      {totalFiles > 1 && <TransferQueue />}
-    </div>
+    <>
+      <section className="card stack transfer" aria-label="Current transfer">
+        <div className="file-summary">
+          {complete ? <CheckCircle2 className="success" /> : <FileText className="accent" />}
+          <div><h2><bdi>{name}</bdi></h2>
+            <p>{formatBytes(total)}{queue.length > 1 && ' · File ' + (queue.indexOf(active) + 1) + ' of ' + queue.length}</p>
+          </div>
+        </div>
+        <div className="progress-heading">
+          <strong className={complete ? 'success' : undefined}>{label}</strong>
+          {(pending || paused || complete) && <span>{percent}%</span>}
+        </div>
+        <span role="status" aria-atomic="true" className="sr-only">{name} · {label}{milestone}</span>
+        {(pending || paused || complete) && (
+          <progress aria-label={send ? 'File bytes queued' : 'File bytes received'} value={percent} max={100} />
+        )}
+        {complete && <div className="actions">
+          <span className="success">Integrity Verified</span>
+          {!send && <a href="#activity">Save from Activity</a>}
+        </div>}
+        {(pending || paused) && !reselect && (
+          <>
+            <dl>
+              <div><dt>{send ? 'Queued' : 'Received'}</dt><dd>{formatBytes(progress.bytesTransferred)}</dd></div>
+              <div><dt>Speed</dt><dd>{transferring && progress.speed ? formatSpeed(progress.speed) : '—'}</dd></div>
+              <div><dt>Time left</dt><dd>{transferring && progress.eta ? formatEta(Math.ceil(progress.eta)) : '—'}</dd></div>
+            </dl>
+            {!send && <p>{formatBytes(active.committedBytes ?? 0)} stored on this device</p>}
+            {paused && <p>{error || 'Waiting for reconnection…'}</p>}
+            <div className="actions">
+              {send && paused && error &&
+                <button className="primary" onClick={() => useTransferStore.getState().retry(id)}>Retry transfer</button>}
+              {(!paused || send) && <button onClick={() => cancelTransfer(id)}>Cancel</button>}
+            </div>
+          </>
+        )}
+        {failed && <>
+          <p role="alert">{failure(error)}</p>
+          {send && <button onClick={() => useTransferStore.getState().resend(id)}>Select file to retry</button>}
+        </>}
+      </section>
+      {queue.length > 1 && <TransferQueue />}
+    </>
   );
 }

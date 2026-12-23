@@ -1,4 +1,5 @@
 import { initialConnection, useConnectionStore } from '../store/useConnectionStore';
+import { selectedRoute } from './NetworkRoute';
 import { recoverRoom } from './TransferStorage';
 import { useTransferStore } from '../store/useTransferStore';
 import { Sender } from './TransferService';
@@ -26,6 +27,7 @@ export class PeerSession {
   private restarts = 0;
   private deadline?: number;
   private grace?: number;
+  private routeTimer?: number;
   private candidates: RTCIceCandidateInit[] = [];
   private messages = Promise.resolve();
   private transfer?: Sender | Receiver;
@@ -190,6 +192,13 @@ export class PeerSession {
       window.clearTimeout(this.deadline);
       this.restarts = 0;
       this.send('connected');
+      const refreshRoute = async () => {
+        const route = await selectedRoute(pc);
+        if (this.pc !== pc) return;
+        if (useConnectionStore.getState().route !== route) update({ route });
+        this.routeTimer = window.setTimeout(refreshRoute, 10000);
+      };
+      void refreshRoute();
       update({ peerState: 'connected', transfer: this.transfer, error: null });
     };
     channel.onopen = opened;
@@ -216,10 +225,12 @@ export class PeerSession {
 
   private releasePeer() {
     window.clearTimeout(this.grace);
+    window.clearTimeout(this.routeTimer);
     window.clearTimeout(this.deadline);
     const pc = this.pc;
     const channel = this.channel;
     this.pc = undefined;
+    if (pc) update({ route: null });
     this.channel = undefined;
     this.candidates = [];
     if (channel) {

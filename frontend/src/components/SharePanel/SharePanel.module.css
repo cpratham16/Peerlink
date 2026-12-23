@@ -1,93 +1,14 @@
 .panel {
-  background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-xl);
-  padding: var(--space-2xl);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
-  gap: var(--space-lg);
-  margin: 0 auto;
-  max-width: 440px;
-  animation: fadeIn 0.5s ease-out;
-  box-shadow: var(--shadow-ambient);
-}
-
-.header {
-  text-align: center;
-  margin-bottom: var(--space-md);
-}
-
-.title {
-  font-family: var(--font-display);
-  color: var(--text-primary);
-  font-size: 1.5rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.qrContainer {
-  background: white;
-  padding: var(--space-lg);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 0 30px rgba(0, 0, 0, 0.4);
-  transition: transform 0.3s ease;
-}
-
-.qrContainer:hover {
-  transform: scale(1.02);
-}
-
-.info {
-  text-align: center;
-  background: var(--bg-well);
-  padding: var(--space-sm) var(--space-xl);
-  border-radius: var(--radius-md);
+  gap: 1.4rem;
+  background: var(--bg-surface);
+  padding: clamp(1rem, 3vw, 1.6rem);
   border: 1px solid var(--border-subtle);
+  border-radius: 18px;
 }
-
-.roomCodeLabel {
-  color: var(--text-tertiary);
-  font-size: 0.85rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.code {
-  font-family: var(--font-mono);
-  font-weight: 700;
-  color: var(--accent-secondary);
-  font-size: 1.125rem;
-  margin-left: 8px;
-}
-
-.copyBtn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-md);
-  background: var(--accent-primary);
-  color: white;
-  padding: 12px var(--space-xl);
-  border-radius: var(--radius-md);
-  font-weight: 600;
-  width: 100%;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: 0 4px 15px var(--accent-glow);
-}
-
-.copyBtn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px var(--accent-glow);
-}
-
-.copyBtn.copied {
-  background: var(--status-connected);
-}
-
-.icon {
-  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.4));
-}
+.qr { display: flex; background: white; padding: 20px; border-radius: 10px; justify-self: center; }
+.panel input { padding: .65rem; width: 100%; border-radius: .6rem; background: var(--bg-well); border: 1px solid var(--control); }
+.panel [role=status]:empty { display: none; }
+@media(max-width: 620px) { .panel { grid-template-columns: minmax(0,1fr); } }

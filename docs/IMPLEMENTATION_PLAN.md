@@ -137,7 +137,7 @@ Acceptance tests:
 
 ## M5 — Performance, usability and accessibility
 
-Suggested PR: codex/transfer-ux-performance
+Implemented on `codex/transfer-ux-performance`. See [measurements, accessibility checks and remaining manual validation](validation/M5.md).
 
 - Refresh history on lifecycle changes, not every chunk; throttle progress presentation without losing byte accounting.
 - Release completed File references and bound retained records; include accurate sender and receiver history.
@@ -200,5 +200,5 @@ M1 restored the TypeScript build, lint and Java tests. It added Vitest coverage,
 
 M2 implemented [room isolation and connection recovery](SIGNALING.md). The server enforces two participants. Tests cover role checks, reconnect leases, TURN rotation, retry limits and local browser transfers. A live provider and off-LAN network matrix remain open.
 
-M3 introduced [indexed frames, receipts and cancellation](TRANSFER_PROTOCOL.md). M4 restores the pending queue and receiver progress, verifies reselected files and supports retries after quota or save failures. The M4 production build, lint, 43 frontend tests and 22 backend tests passed locally. The optional Chrome suite checked every byte for transfers immediately below, at and above 1 MiB, 100 MiB and 1 GiB over loopback WebRTC. Continue with M5 performance, usability and accessibility.
+M3 introduced [indexed frames, receipts and cancellation](TRANSFER_PROTOCOL.md). M4 restores the pending queue and receiver progress, verifies reselected files and supports retries after quota or save failures. The M4 production build, lint, 43 frontend tests and 22 backend tests passed locally. The optional Chrome suite checked every byte for transfers immediately below, at and above 1 MiB, 100 MiB and 1 GiB over loopback WebRTC. M5 added sampled progress, delivery receipts, explicit consent, responsive layouts and keyboard workflows. See [M5 validation](validation/M5.md) before continuing with M6.
 
