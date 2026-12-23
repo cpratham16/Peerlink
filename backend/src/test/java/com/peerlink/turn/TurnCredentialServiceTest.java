@@ -1,114 +1,80 @@
 package com.peerlink.turn;
 
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.ResponseEntity;
+import org.junit.jupiter.api.*;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
-
+import java.net.URI;
+import java.time.Clock;
 import java.time.Instant;
-import java.util.List;
+import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static com.peerlink.turn.TurnCredentialService.Credential;
 
 class TurnCredentialServiceTest {
+    final RestTemplate http = mock(RestTemplate.class);
+    final Clock clock = mock(Clock.class);
+    final TurnCredentialService service = new TurnCredentialService(http, clock);
 
-    private RestTemplate restTemplate;
-    private TurnCredentialService service;
-
-    @BeforeEach
-    void setUp() {
-        restTemplate = mock(RestTemplate.class);
-        service = new TurnCredentialService(restTemplate);
-        ReflectionTestUtils.setField(service, "meteredDomain", "test-domain");
-        ReflectionTestUtils.setField(service, "meteredSecretKey", "test-secret");
+    @BeforeEach void configure() {
+        ReflectionTestUtils.setField(service, "domain", "test-domain");
+        ReflectionTestUtils.setField(service, "secret", "test-secret");
+        when(clock.instant()).thenReturn(Instant.EPOCH);
     }
 
-    @Test
-    void returns_iceServers_with_stun_and_turn() {
-        List<IceServersResponse.IceServer> mockResponse = List.of(
-                new IceServersResponse.IceServer("turn:test", "user", "pass")
-        );
-        when(restTemplate.exchange(anyString(), eq(HttpMethod.GET), isNull(), any(ParameterizedTypeReference.class)))
-                .thenReturn(ResponseEntity.ok(mockResponse));
-
-        IceServersResponse res = service.getCredentials();
-        assertNotNull(res);
-        assertEquals(2, res.getIceServers().size());
-        assertEquals("stun:stun.l.google.com:19302", res.getIceServers().get(0).getUrls());
-        assertEquals("turn:test", res.getIceServers().get(1).getUrls());
+    void rotateAt(long seconds) {
+        when(clock.instant()).thenReturn(Instant.ofEpochSecond(seconds));
+        service.rotate();
     }
 
-    @Test
-    void caches_credentials_on_second_call() {
-        List<IceServersResponse.IceServer> mockResponse = List.of();
-        when(restTemplate.exchange(anyString(), eq(HttpMethod.GET), isNull(), any(ParameterizedTypeReference.class)))
-                .thenReturn(ResponseEntity.ok(mockResponse));
-
-        service.getCredentials();
-        service.getCredentials();
-
-        verify(restTemplate, times(1)).exchange(anyString(), eq(HttpMethod.GET), isNull(), any(ParameterizedTypeReference.class));
+    @Test void propagation_cache_and_expiry() {
+        when(http.postForObject(any(URI.class), any(), eq(Credential.class)))
+                .thenReturn(new Credential("user", "temporary", 1200))
+                .thenThrow(new RestClientException("offline"));
+        rotateAt(0);
+        rotateAt(119);
+        assertTrue(service.getCredentials().isFallback());
+        rotateAt(120);
+        var result = service.getCredentials();
+        assertFalse(result.isFallback());
+        assertEquals("temporary", result.getIceServers().get(1).getCredential());
+        rotateAt(600);
+        verify(http).postForObject(any(URI.class), eq(Map.of("expiryInSeconds", 2700, "label", "peerlink")), eq(Credential.class));
+        rotateAt(900);
+        assertSame(result, service.getCredentials());
+        rotateAt(1140);
+        assertTrue(service.getCredentials().isFallback());
     }
 
-    @Test
-    void refreshes_expired_credentials() {
-        List<IceServersResponse.IceServer> mockResponse = List.of();
-        when(restTemplate.exchange(anyString(), eq(HttpMethod.GET), isNull(), any(ParameterizedTypeReference.class)))
-                .thenReturn(ResponseEntity.ok(mockResponse));
-
-        service.getCredentials();
-        ReflectionTestUtils.setField(service, "credentialsExpiry", Instant.now().minusSeconds(10));
-        service.getCredentials();
-
-        verify(restTemplate, times(2)).exchange(anyString(), eq(HttpMethod.GET), isNull(), any(ParameterizedTypeReference.class));
+    @Test void rotates_without_interrupting_previous_credential() {
+        when(http.postForObject(any(URI.class), any(), eq(Credential.class)))
+                .thenReturn(new Credential("first", "temp", 1200), new Credential("second", "temp", 1200));
+        rotateAt(0);
+        rotateAt(120);
+        rotateAt(840);
+        assertEquals("first", service.getCredentials().getIceServers().get(1).getUsername());
+        rotateAt(960);
+        assertEquals("second", service.getCredentials().getIceServers().get(1).getUsername());
     }
 
-    @Test
-    void uses_public_fallback_when_metered_unavailable() {
-        when(restTemplate.exchange(anyString(), eq(HttpMethod.GET), isNull(), any(ParameterizedTypeReference.class)))
-                .thenThrow(new RestClientException("Connection refused"));
-
-        assertPublicFallback(service.getCredentials());
+    @Test void invalid_lifetime_or_secret_is_not_returned() {
+        when(http.postForObject(any(URI.class), any(), eq(Credential.class)))
+                .thenReturn(new Credential("first", "temp", 0), new Credential("second", "test-secret", 1200));
+        rotateAt(0);
+        rotateAt(150);
+        rotateAt(300);
+        assertTrue(service.getCredentials().isFallback());
     }
 
-    @Test
-    void missing_configuration_skips_provider_request() {
-        ReflectionTestUtils.setField(service, "meteredSecretKey", "");
-        assertPublicFallback(service.getCredentials());
-        verifyNoInteractions(restTemplate);
-    }
-
-    private void assertPublicFallback(IceServersResponse response) {
-        var servers = response.getIceServers();
-        assertEquals("stun:stun.l.google.com:19302", servers.getFirst().getUrls());
-        assertTrue(servers.size() > 1);
-        for (var relay : servers.subList(1, servers.size())) {
-            assertTrue(relay.getUrls().startsWith("turn:openrelay.metered.ca:"));
-            assertFalse(relay.getUsername().isBlank());
-            assertFalse(relay.getCredential().isBlank());
-            assertNotEquals("test-secret", relay.getCredential());
-        }
-    }
-
-    @Test
-    void never_exposes_metered_secret_key_in_response() {
-        List<IceServersResponse.IceServer> mockResponse = List.of(
-                new IceServersResponse.IceServer("turn:test", "user", "pass")
-        );
-        when(restTemplate.exchange(anyString(), eq(HttpMethod.GET), isNull(), any(ParameterizedTypeReference.class)))
-                .thenReturn(ResponseEntity.ok(mockResponse));
-
-        IceServersResponse res = service.getCredentials();
-        for (IceServersResponse.IceServer server : res.getIceServers()) {
-            assertNotEquals("test-secret", server.getCredential());
-            assertNotEquals("test-secret", server.getUsername());
-            assertFalse(server.getUrls().contains("test-secret"));
-        }
+    @Test void missing_configuration_skips_requests_and_identifies_public_relay() {
+        ReflectionTestUtils.setField(service, "secret", "");
+        service.rotate();
+        verifyNoInteractions(http);
+        var res = new TurnController(service).getTurnCredentials();
+        assertEquals("no-store", res.getHeaders().getCacheControl());
+        assertTrue(res.getBody().isFallback());
+        assertTrue(res.getBody().getIceServers().get(1).getUrls().contains("openrelay"));
     }
 }

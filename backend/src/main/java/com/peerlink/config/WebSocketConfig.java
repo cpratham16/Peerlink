@@ -21,6 +21,6 @@ public class WebSocketConfig implements WebSocketConfigurer {
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(signalingHandler, "/ws/signal")
-                .setAllowedOrigins("http://localhost:5173", frontendUrl);
+                .setAllowedOrigins(frontendUrl);
     }
 }

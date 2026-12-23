@@ -2,7 +2,7 @@
 
 PeerLink transfers files between browsers. A Spring Boot server creates rooms and exchanges WebRTC signaling messages. The React client sends file bytes over a WebRTC DataChannel. TURN servers may relay encrypted traffic. Received chunks and history can persist in the receiving browser's IndexedDB.
 
-The project is in Phase 7. Use one sender and one receiver for development. Reconnect, sparse resume, cancellation during a send, multiple simultaneous receivers and large downloads still need end-to-end validation. The sender can report completion before the receiver finishes saving. Check the received file before discarding the original.
+Phase 7 supports one sender and one receiver. A dropped signaling socket can reconnect while the file channel stays open. See [room access and reconnect behavior](docs/SIGNALING.md). A broken file channel can still interrupt the current file. Check the received file before discarding the original. Delivery acknowledgments, durable file resume and large-file validation remain open.
 
 ## Run locally
 
@@ -21,7 +21,7 @@ Open [localhost on port 5173](http://localhost:5173). Select a small test file a
 
 The defaults work locally without an environment file. For a separate backend, copy [the frontend example](frontend/.env.example) to `frontend/.env.local` and set `VITE_API_URL` to the backend origin. Signaling uses the matching WebSocket origin and `/ws/signal` unless `VITE_WS_URL` overrides it. Use HTTPS and WSS on remote hosts. Route receive links under `/receive/` to the SPA.
 
-Set `FRONTEND_URL` on the server for a different browser origin. The server reads `METERED_DOMAIN` and `METERED_SECRET_KEY` for TURN. Keep those values out of frontend configuration. Missing configuration or provider failure activates the existing public STUN and TURN fallback. Relay availability is unverified.
+Set `FRONTEND_URL` on the server for a different browser origin. Setting both `METERED_DOMAIN` and `METERED_SECRET_KEY` enables automatic creation and rotation of short-lived Metered TURN credentials. Keep those values out of frontend configuration. Missing configuration or provider failure activates the existing public STUN and TURN fallback. Relay availability is unverified.
 
 ## Verify changes
 
@@ -34,6 +34,8 @@ npm --prefix frontend run test -- --run
 ```
 
 In `backend`, run `.\gradlew.bat test` on Windows or `./gradlew test` on macOS or Linux. The first run needs access to dependency registries. [CI](.github/workflows/ci.yml) runs both suites on Linux.
+
+For the local browser suite, leave ports 5173 and 8080 free and run `npm run test:e2e` from the root. It starts both services. Windows uses installed Chrome. On Linux or macOS, install Chromium first with `npx playwright install chromium`. The suite uses isolated browser contexts and local ICE candidates.
 
 ## Continue development
 

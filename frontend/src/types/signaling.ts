@@ -1,19 +1,24 @@
-export type PeerConnectionState = 'idle' | 'connecting' | 'connected' | 'disconnected' | 'failed';
-export type SignalingStateType = 'IDLE' | 'OFFERING' | 'ANSWERING' | 'CONNECTED' | 'DISCONNECTED';
+export type PeerConnectionState = 'idle' | 'connecting' | 'waiting' | 'connected' | 'reconnecting' | 'disconnected' | 'failed';
+export type ErrorCode = 'ICE_FAILED' | 'WS_CLOSED' | 'INVALID_ROOM' | 'PARTNER_LEFT' | 'GENERIC_ERROR' | 'ROOM_FULL';
+
+export interface RoomAccess {
+  roomId: string;
+  role: 'sender' | 'receiver';
+  token: string;
+}
 
 export interface SignalingMessage {
-  type: 'offer' | 'answer' | 'ice-candidate' | 'join' | 'peer-joined' | 'leave' | 'welcome' | 'error' | 'peer-disconnected' | 'connected';
+  type: 'joined' | 'paired' | 'offer' | 'answer' | 'ice-candidate' | 'peer-offline' | 'ended' | 'error' | 'pong';
+  generation: number;
   roomId?: string;
   peerId?: string;
-  targetId?: string;
+  live?: boolean;
   sdp?: string;
   candidate?: RTCIceCandidateInit;
   code?: string;
-  message?: string;
 }
 
 export interface IceServersResponse {
   iceServers: RTCIceServer[];
+  fallback: boolean;
 }
-
-export type ErrorCode = 'ICE_FAILED' | 'WS_CLOSED' | 'INVALID_ROOM' | 'PARTNER_LEFT' | 'GENERIC_ERROR';

@@ -1,11 +1,9 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useConnectionStore } from './store/useConnectionStore';
 import { useTransferStore } from './store/useTransferStore';
-import { useWebRTC } from './hooks/useWebRTC';
-import { SignalingService } from './services/SignalingService';
+import { receiverAccess, useWebRTC } from './hooks/useWebRTC';
 import { ConnectionStatus } from './components/ConnectionStatus/ConnectionStatus';
 import { ErrorPanel } from './components/ErrorPanel/ErrorPanel';
-import { useDebugLog } from './hooks/useDebugLog';
 
 import { ThemeToggle } from './components/ThemeToggle/ThemeToggle';
 import { DropZone } from './components/DropZone/DropZone';
@@ -14,11 +12,10 @@ import { useFileTransfer } from './hooks/useFileTransfer';
 import { TransferProgress } from './components/TransferProgress/TransferProgress';
 import { TransferHistory } from './components/TransferHistory/TransferHistory';
 
-import { createRoom, endpoints } from './services/Api';
+import { createRoom } from './services/Api';
 import './index.css';
 
 function App() {
-  const { addLog } = useDebugLog();
   const store = useConnectionStore();
   const { startTransfer, cancel, transferStatus } = useFileTransfer();
 
@@ -30,8 +27,7 @@ function App() {
   const isReceiveView = window.location.pathname.startsWith('/receive/');
   const urlRoomId = isReceiveView ? window.location.pathname.split('/receive/')[1] : null;
 
-  const signalingService = useMemo(() => new SignalingService(addLog), [addLog]);
-  const { initConnection, disconnect, handleSignalingMessage } = useWebRTC(signalingService, addLog);
+  const { connect, retry, disconnect } = useWebRTC();
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -45,67 +41,41 @@ function App() {
 
   const pendingFiles = useRef<File[]>([]);
 
-  useEffect(() => signalingService.onMessage(handleSignalingMessage),
-    [signalingService, handleSignalingMessage]);
-
-  const connectRoom = useCallback(async (roomId: string, initiator: boolean) => {
-    const connection = useConnectionStore.getState();
-    connection.reset();
-    connection.setIsInitiator(initiator);
-    if (!initiator) connection.setRoomId(roomId);
-    try {
-      await initConnection(roomId, initiator);
-      await signalingService.connect(endpoints().socket);
-      signalingService.send({ type: 'join', roomId });
-      connection.setRoomId(roomId);
-      return true;
-    } catch {
-      connection.setPeerState('failed');
-      connection.setError({ code: 'GENERIC_ERROR', message: 'Could not connect to the room.' });
-      return false;
-    }
-  }, [initConnection, signalingService]);
-
   useEffect(() => {
-    if (urlRoomId && useConnectionStore.getState().peerState === 'idle') {
-      void connectRoom(urlRoomId, false);
-    }
-  }, [urlRoomId, connectRoom]);
+    if (urlRoomId) connect(receiverAccess(urlRoomId));
+  }, [urlRoomId, connect]);
 
   const handleCreateRoom = async (files: File[]) => {
     if (useConnectionStore.getState().peerState === 'connecting') return;
     pendingFiles.current = files;
-    store.setPeerState('connecting');
-    store.setError(null);
+    useConnectionStore.setState({ peerState: 'connecting', error: null });
     try {
-      const roomId = await createRoom();
-      if (await connectRoom(roomId, true)) {
-        startTransfer(files);
-        pendingFiles.current = [];
-      }
+      const { roomId, ownerToken } = await createRoom();
+      connect({ roomId, role: 'sender', token: ownerToken });
+      startTransfer(files);
+      pendingFiles.current = [];
     } catch {
-      store.setPeerState('failed');
-      store.setError({ code: 'GENERIC_ERROR', message: 'Could not create a room.' });
+      useConnectionStore.setState({
+        peerState: 'failed', error: { code: 'GENERIC_ERROR', message: 'Could not create a room.' },
+      });
     }
   };
 
-  const handleResume = async (transferId: string, roomId: string) => {
+  const handleResume = (transferId: string, roomId: string) => {
     const session = useTransferStore.getState().pausedTransfers.find(t => t.id === transferId);
-    if (session && await connectRoom(roomId || session.roomId, false)) {
+    if (session && !store.isInitiator) {
+      connect(receiverAccess(roomId || session.roomId));
       useTransferStore.getState().resumeTransfer(transferId);
     }
   };
 
   const handleRetry = () => {
-    disconnect();
-    if (store.roomId) {
-      void connectRoom(store.roomId, store.isInitiator);
-    } else if (pendingFiles.current.length) {
-      void handleCreateRoom(pendingFiles.current);
-    }
+    if (pendingFiles.current.length) void handleCreateRoom(pendingFiles.current);
+    else retry();
   };
 
   const handleCreateNew = () => {
+    disconnect(true);
     window.location.href = '/';
   };
 
@@ -142,7 +112,7 @@ function App() {
         </div>
 
         <div style={{ marginTop: 'auto' }}>
-          <TransferHistory onResume={handleResume} />
+          <TransferHistory onResume={store.isInitiator ? undefined : handleResume} />
         </div>
       </aside>
 
@@ -153,10 +123,12 @@ function App() {
               <DropZone onFilesSelected={handleCreateRoom} />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
-                 <SharePanel roomId={store.roomId} shareLink={shareLink} />
+                 {store.signalingOnline
+                   ? <SharePanel roomId={store.roomId} shareLink={shareLink} />
+                   : <p role="status">{store.peerState === 'connected' ? 'Signaling unavailable. Transfer channel open.' : 'Room link unavailable.'}</p>}
+                 <button onClick={handleCreateNew}>End room</button>
                  <TransferProgress 
                    onCancel={cancel} 
-                   onResume={() => handleResume(useTransferStore.getState().activeTransferId || '', store.roomId || '')}
                  />
               </div>
             )}
@@ -166,9 +138,9 @@ function App() {
             <div className="card glass" style={{ padding: 'var(--space-2xl)' }}>
               <h2 style={{ fontSize: '1.75rem', marginBottom: 'var(--space-md)' }}>Receiving Files</h2>
               <p style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-xl)' }}>
-                {store.peerState === 'connected' 
-                  ? (transferStatus === 'idle' ? 'Connected to sender. Waiting for files...' : 'Transfer in progress...') 
-                  : `Connecting to secure room ${urlRoomId}...`}
+                {store.peerState === 'connected'
+                  ? (transferStatus === 'idle' ? 'Connected to sender. Waiting for files...' : 'Connected to sender.')
+                  : store.peerState === 'failed' ? 'Unable to join room.' : 'Waiting for the sender...'}
               </p>
               <TransferProgress />
             </div>

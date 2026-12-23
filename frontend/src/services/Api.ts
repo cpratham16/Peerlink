@@ -22,13 +22,16 @@ async function request(path: string, method = 'GET'): Promise<unknown> {
   return response.json();
 }
 
-export async function createRoom(): Promise<string> {
+export async function createRoom(): Promise<{ roomId: string; ownerToken: string }> {
   const data = await request('/rooms', 'POST');
   if (!data || typeof data !== 'object' || !('roomId' in data) ||
       typeof data.roomId !== 'string' || !/^[\w-]+$/.test(data.roomId)) {
     throw new Error('Invalid room response');
   }
-  return data.roomId;
+  if (!('ownerToken' in data) || typeof data.ownerToken !== 'string' || !data.ownerToken) {
+    throw new Error('Missing room credentials');
+  }
+  return { roomId: data.roomId, ownerToken: data.ownerToken };
 }
 
 function isIceServer(value: unknown): value is RTCIceServer {
@@ -45,5 +48,5 @@ export async function getIceServers(): Promise<IceServersResponse> {
       !Array.isArray(data.iceServers) || !data.iceServers.length || !data.iceServers.every(isIceServer)) {
     throw new Error('Invalid ICE server response');
   }
-  return { iceServers: data.iceServers };
+  return { iceServers: data.iceServers, fallback: 'fallback' in data && data.fallback === true };
 }

@@ -1,47 +1,40 @@
 package com.peerlink.signaling;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.Set;
 
-@JsonIgnoreProperties(ignoreUnknown = true)
-public class SignalingMessage {
-    private String type;
-    private String roomId;
-    private String peerId;
-    private String targetId;
-    private String sdp;
-    private Object candidate;
-    private String code;
-    private String message;
-    private String from;
-    private String attempted;
+// Only allow the signaling protocol here. File and resume messages use the DataChannel.
+record SignalingMessage(String type, String roomId, String role, String token,
+                        String targetId, String sdp, JsonNode candidate,
+                        boolean live, long generation) {
+    private static final Set<String> ICE_FIELDS = Set.of("candidate", "sdpMid", "sdpMLineIndex", "usernameFragment");
 
-    public String getType() { return type; }
-    public void setType(String type) { this.type = type; }
+    private boolean allowedCandidateFields() {
+        var fields = candidate.fieldNames();
+        while (fields.hasNext()) if (!ICE_FIELDS.contains(fields.next())) return false;
+        return true;
+    }
 
-    public String getRoomId() { return roomId; }
-    public void setRoomId(String roomId) { this.roomId = roomId; }
+    private static final Set<String> TYPES = Set.of("join", "ping", "leave", "offer", "answer",
+            "connected", "ice-candidate", "restart");
 
-    public String getPeerId() { return peerId; }
-    public void setPeerId(String peerId) { this.peerId = peerId; }
-
-    public String getTargetId() { return targetId; }
-    public void setTargetId(String targetId) { this.targetId = targetId; }
-
-    public String getSdp() { return sdp; }
-    public void setSdp(String sdp) { this.sdp = sdp; }
-
-    public Object getCandidate() { return candidate; }
-    public void setCandidate(Object candidate) { this.candidate = candidate; }
-
-    public String getCode() { return code; }
-    public void setCode(String code) { this.code = code; }
-
-    public String getMessage() { return message; }
-    public void setMessage(String message) { this.message = message; }
-
-    public String getFrom() { return from; }
-    public void setFrom(String from) { this.from = from; }
-
-    public String getAttempted() { return attempted; }
-    public void setAttempted(String attempted) { this.attempted = attempted; }
+    boolean valid() {
+        if (type == null || !TYPES.contains(type) || roomId == null || roomId.length() != 36) return false;
+        if ("join".equals(type)) {
+            return ("sender".equals(role) || "receiver".equals(role)) && token != null &&
+                    token.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+        }
+        if (token != null || role != null) return false;
+        return switch (type) {
+            case "offer", "answer" -> sdp != null && !sdp.isBlank() && sdp.length() <= 32768;
+            case "ice-candidate" -> candidate != null && candidate.isObject()
+                    && candidate.path("candidate").isTextual()
+                    && candidate.size() <= 4 && candidate.toString().length() <= 4096
+                    && !candidate.path("candidate").textValue().isBlank()
+                    && candidate.path("candidate").textValue().length() <= 2048
+                    && allowedCandidateFields()
+                    && (candidate.path("sdpMid").isTextual() || candidate.path("sdpMLineIndex").isInt());
+            default -> true;
+        };
+    }
 }

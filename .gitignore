@@ -29,3 +29,5 @@ backend/build/
 backend/.gradle/
 frontend/dist/
 frontend/node_modules/
+/test-results/
+/playwright-report/

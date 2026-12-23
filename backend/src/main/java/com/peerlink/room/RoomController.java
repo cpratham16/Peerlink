@@ -20,8 +20,8 @@ public class RoomController {
 
     @PostMapping
     public ResponseEntity<RoomResponse> createRoom() {
-        var room = roomService.createRoom();
-        return ResponseEntity.ok(new RoomResponse(room.id, "/receive/" + room.id));
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(roomService.createRoom());
     }
 
     @GetMapping("/{roomId}")

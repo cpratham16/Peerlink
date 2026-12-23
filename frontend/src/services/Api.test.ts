@@ -25,11 +25,11 @@ it('uses the configured backend for both requests and rejects unsuccessful respo
   vi.stubEnv('VITE_API_URL', 'https://backend.test/');
   vi.stubEnv('VITE_WS_URL', '');
   const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ roomId: 'abc' }))
+    .mockResolvedValueOnce(Response.json({ roomId: 'abc', ownerToken: 'private' }))
     .mockResolvedValueOnce(Response.json({ iceServers: [{ urls: 'stun:relay.test' }] }))
     .mockResolvedValueOnce(Response.json({ roomId: 'wrong' }, { status: 503 }));
   vi.stubGlobal('fetch', fetch);
-  await expect(createRoom()).resolves.toBe('abc');
+  await expect(createRoom()).resolves.toEqual({ roomId: 'abc', ownerToken: 'private' });
   await expect(getIceServers()).resolves.toMatchObject({ iceServers: [{ urls: 'stun:relay.test' }] });
   expect(fetch).toHaveBeenCalledWith('https://backend.test/api/rooms',
     expect.objectContaining({ method: 'POST', signal: expect.any(AbortSignal) }));

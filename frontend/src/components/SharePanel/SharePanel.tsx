@@ -1,6 +1,9 @@
-import QRCode from 'react-qr-code';
+import QRModule from 'react-qr-code';
 import { useState } from 'react';
 import styles from './SharePanel.module.css';
+
+// Vite may expose the CommonJS wrapper rather than the component in development.
+const QRCode = 'default' in QRModule ? QRModule.default as typeof QRModule : QRModule;
 
 interface SharePanelProps {
   roomId: string;

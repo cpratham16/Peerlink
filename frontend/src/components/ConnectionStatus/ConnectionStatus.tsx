@@ -2,12 +2,16 @@ import { useConnectionStore } from '../../store/useConnectionStore';
 import styles from './ConnectionStatus.module.css';
 
 export function ConnectionStatus() {
-  const { peerState, roomId, isInitiator, dataChannel } = useConnectionStore();
+  const { peerState, roomId, isInitiator, dataChannel, fallback, signalingOnline } = useConnectionStore();
 
   const getStatusProps = () => {
     switch (peerState) {
       case 'idle':
         return { color: 'var(--status-idle)', label: 'IDLE', pulse: false };
+      case 'waiting':
+        return { color: 'var(--status-connecting)', label: 'WAITING', pulse: true };
+      case 'reconnecting':
+        return { color: 'var(--status-connecting)', label: 'RECONNECTING', pulse: true };
       case 'connecting':
         return { color: 'var(--status-connecting)', label: 'CONNECTING', pulse: true };
       case 'connected':
@@ -44,12 +48,16 @@ export function ConnectionStatus() {
       <div className={styles.details}>
         <div className={styles.detailRow}>
           <span className={styles.detailLabel}>Encryption</span>
-          <span className={styles.detailValue} style={{ color: 'var(--status-connected)' }}>DTLS Active</span>
+          <span className={styles.detailValue} style={{ color: 'var(--status-connected)' }}>{dataChannel?.readyState === 'open' ? 'DTLS Active' : 'Pending'}</span>
         </div>
         <div className={styles.detailRow}>
           <span className={styles.detailLabel}>Network</span>
-          <span className={styles.detailValue}>{dataChannel?.readyState === 'open' ? 'P2P ESTABLISHED' : 'SIGNALING'}</span>
+          <span className={styles.detailValue}>{dataChannel?.readyState === 'open' ? 'Channel open' : signalingOnline ? 'Signaling' : 'Offline'}</span>
         </div>
+        {roomId && <div className={styles.detailRow}>
+          <span className={styles.detailLabel}>Relay config</span>
+          <span className={styles.detailValue}>{fallback ? 'Public fallback' : signalingOnline ? 'Metered' : 'Pending'}</span>
+        </div>}
       </div>
     </div>
   );

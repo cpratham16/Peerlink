@@ -5,6 +5,10 @@ import java.util.List;
 
 public class IceServersResponse {
     private List<IceServer> iceServers;
+    private boolean fallback;
+
+    public boolean isFallback() { return fallback; }
+    public void setFallback(boolean fallback) { this.fallback = fallback; }
 
     public IceServersResponse() {}
 

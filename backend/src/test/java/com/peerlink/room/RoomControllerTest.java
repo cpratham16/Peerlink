@@ -30,21 +30,24 @@ class RoomControllerTest {
         ResponseEntity<RoomResponse> res = controller.createRoom();
         assertEquals(HttpStatus.OK, res.getStatusCode());
         assertNotNull(res.getBody());
-        assertTrue(res.getBody().getRoomId().matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"));
+        assertTrue(res.getBody().roomId().matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"));
     }
 
     @Test
     void create_room_returns_share_link() {
         ResponseEntity<RoomResponse> res = controller.createRoom();
         assertNotNull(res.getBody());
-        assertTrue(res.getBody().getShareLink().startsWith("/receive/"));
-        assertTrue(res.getBody().getShareLink().contains(res.getBody().getRoomId()));
+        assertFalse(res.getBody().shareLink().contains(res.getBody().ownerToken()));
+        assertNotEquals(res.getBody().roomId(), res.getBody().ownerToken());
+        assertEquals("no-store", res.getHeaders().getCacheControl());
+        assertTrue(res.getBody().shareLink().startsWith("/receive/"));
+        assertTrue(res.getBody().shareLink().contains(res.getBody().roomId()));
     }
 
     @Test
     void get_existing_room_returns_200() {
         ResponseEntity<RoomResponse> createRes = controller.createRoom();
-        String roomId = createRes.getBody().getRoomId();
+        String roomId = createRes.getBody().roomId();
 
         ResponseEntity<?> getRes = controller.getRoom(roomId);
         assertEquals(HttpStatus.OK, getRes.getStatusCode());
@@ -62,7 +65,7 @@ class RoomControllerTest {
         Set<String> ids = new HashSet<>();
         for (int i = 0; i < 100; i++) {
             ResponseEntity<RoomResponse> res = controller.createRoom();
-            ids.add(res.getBody().getRoomId());
+            ids.add(res.getBody().roomId());
         }
         assertEquals(100, ids.size());
     }

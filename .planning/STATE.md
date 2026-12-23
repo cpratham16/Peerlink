@@ -15,15 +15,15 @@ progress:
 # PeerLink — Project State
 
 **Version:** v1.0
-**Status:** M0 and M1 implemented, local checks passed
+**Status:** M2 connection lifecycle implemented
 **Current Phase:** 7
-**Next action** — [M2 connection and room lifecycle](../docs/IMPLEMENTATION_PLAN.md#m2--stabilize-connection-and-room-lifecycle)
+**Next action** — [M3 delivery acknowledgments and cancellation](../docs/IMPLEMENTATION_PLAN.md#m3--make-transfer-delivery-transactional)
 
 ## Project Reference
 
 See the [audit](../docs/REPOSITORY_AUDIT.md) and [implementation plan](../docs/IMPLEMENTATION_PLAN.md).
 
-The clean Windows checkout passed both npm installs, the production build, lint, 8 frontend tests and 23 backend tests. Browser transfer and recovery scenarios remain open. Earlier phase completion reflects implementation history.
+The M1 clean Windows checkout passed both npm installs, the production build, lint, 8 frontend tests and 23 backend tests. Browser transfer and recovery scenarios remain open. Earlier phase completion reflects implementation history.
 
 **Core value:** Browser-to-browser file transfer without application-server file storage.
 **Current focus:** Phase 07 — hardening-testing-polish
@@ -47,7 +47,7 @@ The clean Windows checkout passed both npm installs, the production build, lint,
 - Dexie stores received bytes and session metadata in IndexedDB.
 - Chunk sizes currently depend on file size and sender browser.
 - TURN may relay encrypted traffic. Public relay fallback is enabled.
-- One sender and one receiver are the v1 test target. Multi-receiver work is preserved.
+- M2 enforces one sender and one receiver per room. See [signaling](../docs/SIGNALING.md).
 
 ## Local research archives
 

@@ -198,5 +198,5 @@ M0 preserved the original working tree locally and imported a source snapshot on
 
 M1 restored the TypeScript build, lint and Java tests. It added Vitest coverage, a GitHub Actions workflow and shared endpoint configuration. The local clean clone passed both npm installs, build, lint, 8 frontend tests and 23 backend tests. See the [setup instructions](../README.md).
 
-Continue with M2. The existing receiver collection is preserved. Enforcing a two-peer limit, role checks and reconnect leases remains M2 work. M3 and M4 still need browser delivery and recovery tests.
+M2 implemented [room isolation and connection recovery](SIGNALING.md). The server enforces two participants. Tests cover role checks, reconnect leases, TURN rotation, retry limits and local browser transfers. A live provider and off-LAN network matrix remain open. Continue with M3 delivery acknowledgments, indexed frames and cancellation. M4 covers interrupted file recovery.
 

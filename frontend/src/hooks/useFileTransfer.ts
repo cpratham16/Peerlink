@@ -2,7 +2,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useConnectionStore } from '../store/useConnectionStore';
 import { useTransferStore, initialProgress } from '../store/useTransferStore';
 import { sendFile, cancelTransfer } from '../services/TransferService';
-import { onDataChannelMessage, resetReceiver } from '../services/ReceiverService';
+import { resetReceiver } from '../services/ReceiverService';
 
 export function useFileTransfer() {
   const dataChannel = useConnectionStore((s) => s.dataChannel);
@@ -22,21 +22,6 @@ export function useFileTransfer() {
   const fileMetadata = activeItem ? activeItem.metadata : null;
   const direction = activeItem ? activeItem.direction : null;
   const error = activeItem ? activeItem.error : null;
-
-  // React to DataChannel messages
-  useEffect(() => {
-    if (!dataChannel) return;
-
-    const handler = (event: MessageEvent) => {
-      void onDataChannelMessage(event);
-    };
-
-    dataChannel.addEventListener('message', handler);
-
-    return () => {
-      dataChannel.removeEventListener('message', handler);
-    };
-  }, [dataChannel]);
 
   // Auto-Advance Loop
   useEffect(() => {

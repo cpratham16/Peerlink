@@ -123,7 +123,7 @@ All 36 requirements are mapped to phases. Historical plan completion records des
 
 **Goal:** PeerLink is production-ready — browser compatibility confirmed, security hardened, edge cases handled, performance optimized.
 
-[Implementation milestones](../docs/IMPLEMENTATION_PLAN.md) guide the remaining work. M0 preserved the source baseline. M1 restored the build, lint and test suites and added CI. Continue with M2 room lifecycle, M3 delivery, M4 recovery, M5 usability and M6 release validation.
+[Implementation milestones](../docs/IMPLEMENTATION_PLAN.md) guide the remaining work. M0 preserved the source baseline. M1 restored the build, lint and test suites and added CI. M2 added room isolation, leases and connection recovery. Continue with M3 delivery, M4 recovery, M5 usability and M6 release validation.
 
 **Release checks**
 

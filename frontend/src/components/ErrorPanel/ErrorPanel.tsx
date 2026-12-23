@@ -15,6 +15,13 @@ export function ErrorPanel({ onRetry, onCreateNew }: ErrorPanelProps) {
 
   const getErrorContent = () => {
     switch (error.code) {
+      case 'ROOM_FULL':
+        return {
+          heading: "Room full",
+          body: "This link already has a receiver. Ask the sender for a new room.",
+          actionLabel: "Go home",
+          actionFn: onCreateNew
+        };
       case 'ICE_FAILED':
         return {
           heading: "Connection Failed",
@@ -57,7 +64,7 @@ export function ErrorPanel({ onRetry, onCreateNew }: ErrorPanelProps) {
   const content = getErrorContent();
 
   return (
-    <div className={styles.errorPanel}>
+    <div className={styles.errorPanel} role="alert">
       <div className={styles.iconWrapper}>
         <span className={styles.icon}>⚠</span>
       </div>

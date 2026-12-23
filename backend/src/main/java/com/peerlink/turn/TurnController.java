@@ -17,6 +17,7 @@ public class TurnController {
 
     @GetMapping("/turn-credentials")
     public ResponseEntity<IceServersResponse> getTurnCredentials() {
-        return ResponseEntity.ok(turnCredentialService.getCredentials());
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(turnCredentialService.getCredentials());
     }
 }
