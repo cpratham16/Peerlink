@@ -6,17 +6,23 @@ interface Envelope {
   transferId: string;
 }
 
-export interface FileMetadata extends Envelope {
-  type: 'file-metadata' | 'resume-init';
+export interface FileIdentity {
   fileName: string;
   fileSize: number;
   fileType: string;
+  fingerprint: string;
+}
+
+export interface FileMetadata extends Envelope, FileIdentity {
+  type: 'file-metadata' | 'resume-init';
+  requestId?: string;
   chunkSize: number;
   totalChunks: number;
 }
 
 export interface Ready extends Envelope {
   type: 'ready';
+  requestId?: string;
   chunkSize: number;
   missing: NackRange[];
 }
@@ -30,7 +36,7 @@ export interface Receipt extends Envelope {
 
 export type Control = FileMetadata | Ready | Receipt
   | (Envelope & { type: 'stored'; count: number })
-  | (Envelope & { type: 'cancel' | 'error' });
+  | (Envelope & { type: 'cancel' | 'error' | 'storage-full' });
 
 export interface NackRange {
   start: number;  // first missing chunk index (inclusive)
@@ -45,6 +51,8 @@ export interface TransferSession {
   fileType: string;
   chunkSize: number;
   totalChunks: number;
+  fingerprint?: string;
+  receivedBytes?: number;
   receivedChunks: number;   // count of chunks stored in DB
   status: TransferStatus;
   direction: TransferDirection;
@@ -71,7 +79,9 @@ export interface TransferProgress {
 
 export interface TransferItem {
   id: string; // matches transferId in DB
-  file: File | null; // null for receiver
+  file: File | null; // null for receivers and pending reselection
+  source?: FileIdentity;
+  committedBytes?: number;
   metadata: FileMetadata | null;
   progress: TransferProgress;
   status: TransferStatus;

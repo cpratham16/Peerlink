@@ -2,7 +2,16 @@
 
 PeerLink transfers files between browsers. A Spring Boot server creates rooms and exchanges WebRTC signaling messages. The React client sends file bytes over a WebRTC DataChannel. TURN servers may relay encrypted traffic. Received chunks and history can persist in the receiving browser's IndexedDB.
 
-Phase 7 supports one sender and one receiver. A dropped signaling socket can reconnect while the file channel stays open. See [room access and reconnect behavior](docs/SIGNALING.md). The sender advances after the receiver verifies and acknowledges a file or the current item fails or is cancelled. Both tabs must run [transfer protocol v1](docs/TRANSFER_PROTOCOL.md). A confirmation means the receiver has a verified browser copy. Use **Save** in Session History to write it to disk. Automatic download is attempted for files below 100 MiB. Delete stored copies to reclaim browser space. Keep the original until you have checked the saved file. Durable recovery after reload remains open.
+Phase 7 supports one sender and one receiver. A dropped signaling socket can reconnect while the file channel stays open. See [room access and reconnect behavior](docs/SIGNALING.md). The sender advances after the receiver verifies and acknowledges a file or the current item fails or is cancelled. Both tabs must run [transfer protocol v1](docs/TRANSFER_PROTOCOL.md). A confirmation means the receiver has a verified browser copy. Use **Save** in Session History to write it to disk. Automatic download is attempted for files below 100 MiB. Delete stored copies to reclaim browser space. Keep the original until you have checked the saved file. Both peers can reload the same tabs and resume while the room is live.
+
+## Resume or recover a file
+
+- **Sender** — Wait for the initial file check before sharing the link. After reloading, select each original file as prompted. PeerLink checks its contents before continuing, even if another file has the same name and size.
+- **Receiver** — Reconnect in the same tab within the room's 90-second reconnect window. PeerLink reads the committed chunks and requests only missing data. **Session History** keeps verified copies available for saving even after a room expires.
+- **Out of space** — Delete unneeded copies in the receiving browser or free space on the device. Select **Retry transfer** on the sender. The receiver keeps the last committed batch.
+- **Save interrupted** — Select **Save** again. Cancelling or failing to write a destination leaves the browser copy intact. Without a streaming file picker the maximum supported file is 256 MiB.
+
+Recovery needs site storage and a live room. Closing a tab can lose its room credential. Clearing site data or browser eviction can remove local copies. See [recovery and storage limits](docs/TRANSFER_PROTOCOL.md#recovery).
 
 ## Run locally
 

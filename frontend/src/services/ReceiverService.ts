@@ -1,10 +1,12 @@
 import type { Control, FileMetadata, Receipt, StoredChunk, TransferSession } from '../types/transfer';
 import { useTransferStore } from '../store/useTransferStore';
 import { getChunkTier } from './ChunkingService';
+import { createSHA256 } from 'hash-wasm';
+import { acquireTransfer, checkCapacity, isQuotaError, metadataFor } from './TransferStorage';
 import { FileCheck } from './VerificationService';
 import {
   createTransferSession, deleteTransferSession, getTransferSession, getReceivedIndices,
-  getMissingRanges, saveChunks, updateTransferSession, db,
+  missingRanges, getChunk, saveChunks, updateTransferSession, db,
 } from './TransferDatabase';
 import {
   check, control, HEADER, lengthAt, negotiate, parseControl, parseFrame, TIMEOUT,
@@ -27,6 +29,8 @@ class Intake {
   count = 0;
   bytes = 0;
   ownsRecord = false;
+  started = false;
+  release?: () => void;
   ready = false;
   priorReceipt?: string;
   ending = false;
@@ -40,6 +44,7 @@ class Intake {
     if (!this.batch.length) return;
     await saveChunks(this.meta.transferId, this.batch);
     this.batch = [];
+    store().committed(this.meta.transferId, this.bytes);
   }
 }
 
@@ -50,6 +55,7 @@ export class Receiver {
   private active?: Intake;
   private tail: Promise<void>;
   private closed = false;
+  private lastRequest?: string;
 
   constructor(channel: RTCDataChannel, roomId: string, limit: () => number, previous = Promise.resolve()) {
     this.channel = channel;
@@ -65,13 +71,16 @@ export class Receiver {
         : parseFrame(data as ArrayBuffer, this.limit());
       const job = this.active;
       if ('type' in packet && (packet.type === 'file-metadata' || packet.type === 'resume-init')) {
+        if (packet.type === 'resume-init' && packet.requestId && packet.requestId === this.lastRequest) return;
         if (job) {
+          if (packet.type === 'resume-init') return;
           if (packet.transferId === job.meta.transferId) this.stop(job, 'failed');
           else this.notify(packet.transferId, 'error');
           return;
         }
         try {
           const next = new Intake(negotiate(packet, this.limit()));
+          this.lastRequest = packet.requestId;
           this.active = next;
           this.enqueue(next, () => this.begin(next));
         } catch { this.notify(packet.transferId, 'error'); }
@@ -110,7 +119,7 @@ export class Receiver {
     return this.tail;
   }
 
-  private notify(transferId: string, type: 'cancel' | 'error') {
+  private notify(transferId: string, type: 'cancel' | 'error' | 'storage-full') {
     try { this.send({ version: 1, transferId, type }); } catch { /* Already closed. */ }
   }
 
@@ -133,20 +142,34 @@ export class Receiver {
     clearTimeout(job.timer);
     job.controller.abort();
     const id = job.meta.transferId;
-    if (notify) this.notify(id, status === 'cancelled' ? 'cancel' : 'error');
+    const quota = isQuotaError(cause);
+    if (quota) status = 'paused';
+    if (notify) this.notify(id, quota ? 'storage-full' : status === 'cancelled' ? 'cancel' : 'error');
     // New offers may already be in flight. Their initialization waits for cleanup.
     this.tail = this.tail.then(async () => {
       try {
+        if (!job.started) return;
         if (job.ownsRecord) {
           if (status === 'paused') {
-            await job.flush();
+            if (!quota) await job.flush();
             await updateTransferSession(id, { status });
+          } else if (status === 'failed' && job.meta.type === 'resume-init') {
+            await updateTransferSession(id, { status: 'paused' });
           } else await deleteTransferSession(id);
         }
-        store().finish(id, status, status === 'failed'
-          ? (cause instanceof Error ? cause.message : 'Peer stopped the transfer') : undefined);
-      } catch {
-        store().finish(id, 'failed', 'Unable to update interrupted transfer');
+        if (quota) {
+          store().finish(id, 'paused', cause instanceof DOMException && cause.message.includes('browser storage')
+            ? cause.message : 'Browser storage is full. Free space and retry from the sender.');
+        } else {
+          store().finish(id, status, status === 'failed'
+            ? (cause instanceof Error ? cause.message : 'Peer stopped the transfer') : undefined);
+        }
+      } catch (error) {
+        store().finish(id, isQuotaError(error) || quota ? 'paused' : 'failed',
+          isQuotaError(error) || quota ? 'Browser storage is full. Free space and retry from the sender.'
+            : 'Unable to update interrupted transfer');
+      } finally {
+        job.release?.();
       }
     });
   }
@@ -155,6 +178,8 @@ export class Receiver {
     const meta = job.meta;
     const { transferId: id, fileName, fileType, fileSize, totalChunks, chunkSize } = meta;
     const signal = job.controller.signal;
+    job.release = await acquireTransfer(id);
+    signal.throwIfAborted();
     const previous = await getTransferSession(id);
     signal.throwIfAborted();
     const existing = store().queue.find(item => item.id === id);
@@ -162,45 +187,60 @@ export class Receiver {
       'Repeated transfer ID');
     if (previous) {
       check(meta.type === 'resume-init' && previous.roomId === this.roomId && previous.direction === 'receive'
-        && previous.fileName === fileName && previous.fileSize === fileSize && previous.fileType === fileType
+        && previous.fingerprint === meta.fingerprint && previous.fileName === fileName && previous.fileSize === fileSize && previous.fileType === fileType
         && previous.chunkSize === chunkSize && previous.totalChunks === totalChunks
-        && (previous.status === 'paused' || (previous.status === 'completed' && previous.rootHash)),
+        && (['paused', 'transferring'].includes(previous.status) || (previous.status === 'completed' && previous.rootHash)),
       'Transfer already exists or cannot be resumed');
     }
     // If the channel died after commit but before the receipt arrived, the
     // sender can ask again. Never replace, re-download or discard that copy.
     if (previous?.status === 'completed') job.priorReceipt = previous.rootHash;
-    if (!job.priorReceipt) store().begin(meta, 'receive');
+    if (!job.priorReceipt) {
+      store().begin(meta, 'receive');
+      job.started = true;
+    }
     check(fileSize <= BLOB_LIMIT || typeof picker.showSaveFilePicker === 'function',
       'Receiving files above 256 MiB requires a browser with file system access');
     if (previous) {
-      if (!job.priorReceipt) {
-        await updateTransferSession(id, { status: 'transferring' });
-        job.ownsRecord = true;
-      }
       job.received = await getReceivedIndices(id);
       for (const index of job.received) job.bytes += lengthAt(meta, index);
       if (job.priorReceipt) check(job.received.size === totalChunks, 'Stored copy is incomplete');
-      else store().progress(id, job.bytes, job.received.size);
-    } else {
+      else {
+        store().committed(id, job.bytes);
+        store().progress(id, job.bytes, job.received.size);
+      }
+    }
+    const missing = previous ? missingRanges(job.received, totalChunks)
+      : totalChunks ? [{ start: 0, end: totalChunks - 1 }] : [];
+    check(missing.length <= 512, 'Too many gaps to resume');
+    await checkCapacity(fileSize - job.bytes);
+    signal.throwIfAborted();
+    if (!previous) {
       await createTransferSession({
         id, fileName, fileType, fileSize, chunkSize, totalChunks, roomId: this.roomId, direction: 'receive',
-        status: 'transferring', receivedChunks: 0, createdAt: Date.now(), updatedAt: Date.now(),
+        fingerprint: meta.fingerprint, status: 'transferring', receivedChunks: 0, receivedBytes: 0,
+        createdAt: Date.now(), updatedAt: Date.now(),
       });
       job.ownsRecord = true;
+    } else if (!job.priorReceipt) {
+      await updateTransferSession(id, { status: 'transferring' });
+      job.ownsRecord = true;
     }
-    const missing = previous ? await getMissingRanges(id, totalChunks)
-      : totalChunks ? [{ start: 0, end: totalChunks - 1 }] : [];
     signal.throwIfAborted();
-    check(missing.length <= 512, 'Too many gaps to resume');
     job.ready = true;
-    this.send({ type: 'ready', version: 1, transferId: id, chunkSize, missing });
+    this.send({ type: 'ready', version: 1, transferId: id, requestId: meta.requestId, chunkSize, missing });
   }
 
   private async chunk(job: Intake, { index, raw }: Packet) {
     const { transferId, chunkSize } = job.meta;
-    check(!job.received.has(index), 'Duplicate chunk');
     const data = new Uint8Array(raw.slice(HEADER));
+    if (job.received.has(index)) {
+      check(job.meta.type === 'resume-init' && !job.priorReceipt, 'Duplicate chunk');
+      const stored = job.batch.find(chunk => chunk.index === index) ?? await getChunk(transferId, index);
+      check(stored && stored.data.length === data.length && stored.data.every((byte, i) => byte === data[i]),
+        'Retransmission differs from stored data');
+      return;
+    }
     job.batch.push({ index, data });
     job.received.add(index);
     job.bytes += data.byteLength;
@@ -224,21 +264,29 @@ export class Receiver {
     store().completing(id);
     await job.flush();
     const integrity = new FileCheck(getChunkTier(fileSize));
+    const identity = await createSHA256();
+    identity.init();
     const parts: BlobPart[] = [];
     const autoDownload = fileSize < 100 * 1024 * 1024;
     for await (const bytes of storedBytes(job.meta, signal)) {
+      identity.update(bytes);
       await integrity.add(bytes.buffer);
       if (autoDownload) parts.push(bytes);
     }
     signal.throwIfAborted();
     const rootHash = await integrity.finish();
     signal.throwIfAborted();
-    check(rootHash === receipt.rootHash, 'Checksum mismatch');
+    check(rootHash === receipt.rootHash && identity.digest() === job.meta.fingerprint, 'Checksum mismatch');
     await updateTransferSession(id, { status: 'completed', rootHash });
     signal.throwIfAborted();
-    if (autoDownload) download(new Blob(parts, { type: fileType }), fileName);
-    this.acknowledge(job, rootHash);
+    if (autoDownload) {
+      try { download(new Blob(parts, { type: fileType }), fileName); }
+      catch { /* The verified copy remains available via Save. */ }
+    }
+    // The verified copy is now durable even if the channel closes during ACK.
+    job.ownsRecord = false;
     store().finish(id, 'completed');
+    this.acknowledge(job, rootHash);
   }
 
   private acknowledge(job: Intake, rootHash: string) {
@@ -246,6 +294,7 @@ export class Receiver {
     this.send({ type: 'ack', version: 1, transferId: id, fileSize, totalChunks, rootHash });
     clearTimeout(job.timer);
     this.active = undefined;
+    job.release?.();
   }
 }
 
@@ -275,21 +324,41 @@ function download(blob: Blob, fileName: string) {
 }
 
 export async function saveFile(session: TransferSession) {
-  const meta: FileMetadata = { ...session, transferId: session.id, type: 'file-metadata', version: 1 };
+  const release = await acquireTransfer(session.id);
+  try {
+    const current = await getTransferSession(session.id);
+    check(current?.status === 'completed' && current.rootHash && current.rootHash === session.rootHash,
+      'Verified copy unavailable');
+    return await writeFile(metadataFor(current), current.rootHash);
+  } finally { release(); }
+}
+
+async function writeFile(meta: FileMetadata, rootHash: string) {
+  const integrity = new FileCheck(getChunkTier(meta.fileSize));
   if (picker.showSaveFilePicker) {
     const handle = await picker.showSaveFilePicker({ suggestedName: meta.fileName });
     const stream = await handle.createWritable();
     try {
-      for await (const bytes of storedBytes(meta)) await stream.write(bytes);
+      for await (const bytes of storedBytes(meta)) {
+        await integrity.add(bytes.buffer);
+        await stream.write(bytes);
+      }
+      check(await integrity.finish() === rootHash, 'Stored copy failed verification');
       await stream.close();
+      return 'File saved. Your browser copy is still available.';
     } catch (error) {
-      await stream.abort();
+      await stream.abort().catch(() => {});
       throw error;
     }
   } else {
     check(meta.fileSize <= BLOB_LIMIT, 'Use a browser with file system access for files over 256 MiB');
     const parts: BlobPart[] = [];
-    for await (const bytes of storedBytes(meta)) parts.push(bytes);
+    for await (const bytes of storedBytes(meta)) {
+      await integrity.add(bytes.buffer);
+      parts.push(bytes);
+    }
+    check(await integrity.finish() === rootHash, 'Stored copy failed verification');
     download(new Blob(parts, { type: meta.fileType }), meta.fileName);
+    return 'Download requested. Your browser copy is still available.';
   }
 }

@@ -1,4 +1,6 @@
 import { initialConnection, useConnectionStore } from '../store/useConnectionStore';
+import { recoverRoom } from './TransferStorage';
+import { useTransferStore } from '../store/useTransferStore';
 import { Sender } from './TransferService';
 import { messageLimit } from './TransferProtocol';
 import type { ErrorCode, RoomAccess, SignalingMessage } from '../types/signaling';
@@ -17,6 +19,7 @@ export class PeerSession {
   private servers: RTCIceServer[] = [];
   private generation = 0;
   private paired = false;
+  private restored = false;
   private closed = false;
   private signalFailure?: ErrorCode;
   private serversFetchedAt = 0;
@@ -73,6 +76,16 @@ export class PeerSession {
     if (this.closed || msg.generation < this.generation) return;
     switch (msg.type) {
       case 'joined':
+        if (!this.restored && this.access.role === 'receiver') {
+          this.restored = true;
+          try {
+            const queue = await recoverRoom(this.access.roomId);
+            if (this.closed) return;
+            useTransferStore.getState().restore(queue);
+          } catch {
+            return this.fail('GENERIC_ERROR');
+          }
+        }
         update({ signalingOnline: true });
         if (!this.live()) {
           update({ peerState: this.generation ? 'reconnecting' : 'waiting' });
@@ -189,7 +202,8 @@ export class PeerSession {
       if (!this.live()) {
         if (this.signalFailure) return this.fail(this.signalFailure);
         this.releasePeer();
-        update({ peerState: 'reconnecting', transfer: null });
+        this.waitForPeer();
+        update({ transfer: null });
       }
       return;
     }

@@ -1,17 +1,12 @@
 import { useEffect, useState } from 'react';
-import { liveQuery } from 'dexie';
 import { useTransferStore } from '../../store/useTransferStore';
+import { liveQuery } from 'dexie';
+import { acquireTransfer, capacity } from '../../services/TransferStorage';
+import { formatBytes } from '../../utils/formatters';
 import { saveFile } from '../../services/ReceiverService';
 import { deleteTransferSession, getSessionHistory, getPausedTransfers } from '../../services/TransferDatabase';
 import type { TransferSession } from '../../types/transfer';
 import './TransferHistory.css';
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
 
 function formatTimeAgo(timestamp: number): string {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
@@ -22,7 +17,8 @@ function formatTimeAgo(timestamp: number): string {
 }
 
 export function TransferHistory() {
-  const activeId = useTransferStore(state => state.activeTransferId);
+  const [space, setSpace] = useState<number>();
+  const [notice, setNotice] = useState('');
   const [pausedTransfers, setPaused] = useState<TransferSession[]>([]);
   const [history, setHistory] = useState<TransferSession[]>([]);
   const [busy, setBusy] = useState<string>();
@@ -30,7 +26,11 @@ export function TransferHistory() {
 
   useEffect(() => {
     const sub = liveQuery(async () => [await getPausedTransfers(), await getSessionHistory()]).subscribe({
-      next: ([paused, completed]) => { setPaused(paused); setHistory(completed); },
+      next: ([paused, completed]) => {
+        setPaused(paused);
+        setHistory(completed);
+        void capacity().then(setSpace);
+      },
       error: () => setError('Transfer history unavailable'),
     });
     return () => sub.unsubscribe();
@@ -38,13 +38,23 @@ export function TransferHistory() {
 
   if (!error && !pausedTransfers.length && !history.length) return null;
 
-  async function run(id: string, action: () => Promise<void>) {
+  async function discard(session: TransferSession) {
+    const release = await acquireTransfer(session.id);
+    try {
+      await deleteTransferSession(session.id, session.status);
+      useTransferStore.getState().forgetCopy(session.id);
+    } finally { release(); }
+  }
+
+  async function run(id: string, action: () => Promise<void | string>) {
     setBusy(id);
     setError('');
+    setNotice('');
     try {
-      await action();
+      setNotice(await action() || 'Stored copy deleted.');
     } catch (err) {
-      if (err instanceof Error && err.name !== 'AbortError') setError(err.message);
+      if (err instanceof Error && err.name === 'AbortError') setNotice('Save cancelled. Your copy is still available.');
+      else setError(err instanceof Error ? err.message : 'Unable to access the stored copy.');
     } finally {
       setBusy(undefined);
     }
@@ -52,10 +62,15 @@ export function TransferHistory() {
 
   return (
     <div className="transfer-history">
+      {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       <div className="transfer-history__header">
         <span className="transfer-history__title">Session History</span>
         <span className="transfer-history__count">{pausedTransfers.length + history.length}</span>
+      </div>
+      <div className="transfer-history__meta">
+        {space !== undefined && <p>About {formatBytes(space)} available in browser storage.</p>}
+        <p>Copies stay in this browser until deleted or cleared. Save a copy to disk before removing it.</p>
       </div>
       <div className="transfer-history__list">
 
@@ -65,7 +80,7 @@ export function TransferHistory() {
             <div className="transfer-history__info">
               <span className="transfer-history__filename">{t.fileName}</span>
               <span className="transfer-history__meta">
-                {formatSize(Math.min(t.fileSize, t.receivedChunks * t.chunkSize))} / {formatSize(t.fileSize)} · {formatTimeAgo(t.updatedAt)}
+                {formatBytes(t.receivedBytes ?? Math.min(t.fileSize, t.receivedChunks * t.chunkSize))} / {formatBytes(t.fileSize)} · {formatTimeAgo(t.updatedAt)}
               </span>
             </div>
             <div className="transfer-history__progress-bar">
@@ -76,13 +91,11 @@ export function TransferHistory() {
             </div>
             <div className="transfer-history__actions">
               <span>Paused</span>
-              {t.id !== activeId && (
-                <button disabled={!!busy} title="Delete partial copy"
-                  className="transfer-history__btn transfer-history__btn--discard"
-                  onClick={() => run(t.id, () => deleteTransferSession(t.id, 'paused'))}>
-                  ✕
-                </button>
-              )}
+              <button disabled={!!busy} title="Delete partial copy"
+                className="transfer-history__btn transfer-history__btn--discard"
+                onClick={() => run(t.id, () => discard(t))}>
+                ✕
+              </button>
             </div>
           </div>
         ))}
@@ -93,7 +106,7 @@ export function TransferHistory() {
             <div className="transfer-history__info">
               <span className="transfer-history__filename" style={{ color: 'var(--success-color)' }}>{t.fileName}</span>
               <span className="transfer-history__meta">
-                {formatSize(t.fileSize)} · {formatTimeAgo(t.updatedAt)}
+                {formatBytes(t.fileSize)} · {formatTimeAgo(t.updatedAt)}
               </span>
             </div>
             <div className="transfer-history__progress-bar" style={{ backgroundColor: 'var(--success-color)', opacity: 0.2 }}>
@@ -113,7 +126,7 @@ export function TransferHistory() {
                 className="transfer-history__btn transfer-history__btn--discard"
                 disabled={!!busy}
                 title="Delete stored copy"
-                onClick={() => run(t.id, () => deleteTransferSession(t.id, t.status))}
+                onClick={() => run(t.id, () => discard(t))}
               >
                 ✕
               </button>

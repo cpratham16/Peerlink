@@ -21,22 +21,22 @@ export const TransferQueue = () => {
           const canCancel = isPending || item.status === 'transferring' || item.status === 'completing';
 
           return (
-            <li 
-              key={item.id} 
+            <li
+              key={item.id}
               className={`${styles.queueItem} ${isActive ? styles.active : ''}`}
             >
               <div className={styles.itemInfo}>
                 <div className={styles.fileName}>
-                  {item.file?.name || item.metadata?.fileName || 'Unknown File'}
+                  {item.file?.name || item.source?.fileName || item.metadata?.fileName || 'Unknown File'}
                 </div>
                 <div className={styles.fileMeta}>
-                  {formatBytes(item.metadata?.fileSize || item.file?.size || 0)} 
+                  {formatBytes(item.metadata?.fileSize || item.file?.size || item.source?.fileSize || 0)}
                   <span className={`${styles.statusBadge} ${styles[item.status]}`}>
                     • {item.status}
                   </span>
                 </div>
               </div>
-              
+
               <div className={styles.itemActions}>
                 {isActive && (
                   <div className={styles.progress}>
@@ -45,9 +45,9 @@ export const TransferQueue = () => {
                 )}
                 {isDone && <span className={styles.doneIcon}>✓</span>}
                 {isFailed && <span className={styles.failedIcon}>✗</span>}
-                
+
                 {canCancel && (
-                  <button 
+                  <button
                     className={styles.cancelBtn}
                     onClick={() => cancelTransfer(item.id)}
                     title="Cancel transfer"

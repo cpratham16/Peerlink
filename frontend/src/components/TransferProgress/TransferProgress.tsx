@@ -64,10 +64,16 @@ export function TransferProgress() {
     );
   } else if (status === 'cancelled') {
     content = <p role="status">Transfer cancelled</p>;
+  } else if (direction === 'send' && !activeItem.file && activeItem.source && !['cancelled', 'failed'].includes(status)) {
+    content = <p>Waiting for the original file.</p>;
   } else if (status === 'paused') {
     content = (
       <>
-        <p role="status">Transfer paused. Waiting for reconnection…</p>
+        <p role="status">{error || (direction === 'receive'
+          ? 'Transfer paused. Waiting for the sender…' : 'Transfer paused. Waiting for reconnection…')}</p>
+        {direction === 'receive' && <p>{formatSize(activeItem.committedBytes ?? 0)} stored on this device</p>}
+        {direction === 'send' && error &&
+          <button onClick={() => useTransferStore.getState().retry(activeItem.id)}>Retry transfer</button>}
         {direction === 'send' && <button onClick={onCancel}>Cancel</button>}
       </>
     );
@@ -133,6 +139,7 @@ export function TransferProgress() {
             </div>
           </div>
 
+          {direction === 'receive' && <p>{formatSize(activeItem.committedBytes ?? 0)} stored on this device</p>}
           {status === 'completing' && (
             <p role="status">{direction === 'send' ? 'Waiting for receiver confirmation…' : 'Verifying integrity…'}</p>
           )}

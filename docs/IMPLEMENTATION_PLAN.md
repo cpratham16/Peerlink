@@ -115,7 +115,7 @@ Acceptance tests:
 
 ## M4 — Finish durable resume and saving
 
-Suggested PRs: codex/durable-resume and codex/receive-save-flow
+Implemented on `codex/durable-resume`. See [recovery behavior and limitations](TRANSFER_PROTOCOL.md#recovery).
 
 - Persist immutable transfer identity, agreed chunk geometry, confirmed indices and recoverable status.
 - On reload, rebuild receiver queue/progress from durable records; use persistent bytes for all supported file tiers.
@@ -198,5 +198,7 @@ M0 preserved the original working tree locally and imported a source snapshot on
 
 M1 restored the TypeScript build, lint and Java tests. It added Vitest coverage, a GitHub Actions workflow and shared endpoint configuration. The local clean clone passed both npm installs, build, lint, 8 frontend tests and 23 backend tests. See the [setup instructions](../README.md).
 
-M2 implemented [room isolation and connection recovery](SIGNALING.md). The server enforces two participants. Tests cover role checks, reconnect leases, TURN rotation, retry limits and local browser transfers. A live provider and off-LAN network matrix remain open. Continue with M3 delivery acknowledgments, indexed frames and cancellation. M4 covers interrupted file recovery.
+M2 implemented [room isolation and connection recovery](SIGNALING.md). The server enforces two participants. Tests cover role checks, reconnect leases, TURN rotation, retry limits and local browser transfers. A live provider and off-LAN network matrix remain open.
+
+M3 introduced [indexed frames, receipts and cancellation](TRANSFER_PROTOCOL.md). M4 restores the pending queue and receiver progress, verifies reselected files and supports retries after quota or save failures. The M4 production build, lint, 43 frontend tests and 22 backend tests passed locally. The optional Chrome suite checked every byte for transfers immediately below, at and above 1 MiB, 100 MiB and 1 GiB over loopback WebRTC. Continue with M5 performance, usability and accessibility.
 

@@ -7,7 +7,7 @@ export const TIMEOUT = 30_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const types = ['file-metadata', 'resume-init', 'ready', 'stored', 'transfer-complete', 'ack', 'error', 'cancel'];
+const types = ['file-metadata', 'resume-init', 'ready', 'stored', 'transfer-complete', 'ack', 'error', 'cancel', 'storage-full'];
 
 export function check(ok: unknown, reason = 'Invalid transfer message'): asserts ok {
   if (!ok) throw new Error(reason);
@@ -29,7 +29,9 @@ export function windowSize(chunkSize: number) {
 }
 
 export function validateMetadata(m: FileMetadata) {
-  check(typeof m.fileName === 'string' && m.fileName.length > 0 && m.fileName.length <= 1024
+  check(typeof m.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(m.fingerprint)
+    && (m.type === 'resume-init' ? typeof m.requestId === 'string' && uuid.test(m.requestId) : m.requestId === undefined)
+    && typeof m.fileName === 'string' && m.fileName.length > 0 && m.fileName.length <= 1024
     && typeof m.fileType === 'string' && m.fileType.length <= 255
     && Number.isSafeInteger(m.fileSize) && m.fileSize >= 0
     && Number.isSafeInteger(m.chunkSize) && m.chunkSize >= 1024 && m.chunkSize <= 256 * 1024
@@ -46,7 +48,7 @@ export function negotiate(offer: FileMetadata, limit: number): FileMetadata {
 }
 
 export function validateReady(offer: FileMetadata, ready: Ready): FileMetadata {
-  check(ready.chunkSize <= offer.chunkSize);
+  check(ready.requestId === offer.requestId && ready.chunkSize <= offer.chunkSize);
   const meta = { ...offer, chunkSize: ready.chunkSize, totalChunks: Math.ceil(offer.fileSize / ready.chunkSize) };
   validateMetadata(meta);
   check(Array.isArray(ready.missing) && ready.missing.length <= 512);

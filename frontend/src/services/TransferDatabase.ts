@@ -53,9 +53,13 @@ export async function saveChunks(transferId: string, chunks: Omit<StoredChunk, '
   await db.transaction('rw', db.transfers, db.chunks, async () => {
     await db.chunks.bulkPut(chunks.map(chunk => ({ transferId, ...chunk })));
     const receivedChunks = await db.chunks.where('transferId').equals(transferId).count();
-    if (!await db.transfers.update(transferId, { receivedChunks, updatedAt: Date.now() })) {
-      throw new Error('Missing transfer session');
-    }
+    const session = await db.transfers.get(transferId);
+    if (!session) throw new Error('Missing transfer session');
+    const hasLast = session.totalChunks && await db.chunks.get([transferId, session.totalChunks - 1]);
+    const padding = hasLast ? session.totalChunks * session.chunkSize - session.fileSize : 0;
+    await updateTransferSession(transferId, {
+      receivedChunks, receivedBytes: receivedChunks * session.chunkSize - padding,
+    });
   });
 }
 
@@ -71,7 +75,10 @@ export async function getReceivedIndices(transferId: string): Promise<Set<number
 // --- NACK Range Calculation ---
 
 export async function getMissingRanges(transferId: string, totalChunks: number): Promise<NackRange[]> {
-  const received = await getReceivedIndices(transferId);
+  return missingRanges(await getReceivedIndices(transferId), totalChunks);
+}
+
+export function missingRanges(received: Set<number>, totalChunks: number): NackRange[] {
   const ranges: NackRange[] = [];
   let rangeStart: number | null = null;
 
@@ -80,6 +87,7 @@ export async function getMissingRanges(transferId: string, totalChunks: number):
       if (rangeStart === null) rangeStart = i;
     } else {
       if (rangeStart !== null) {
+        if (ranges.length >= 512) throw new Error('Too many gaps to resume');
         ranges.push({ start: rangeStart, end: i - 1 });
         rangeStart = null;
       }

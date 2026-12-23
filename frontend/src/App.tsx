@@ -11,6 +11,8 @@ import { useFileTransfer } from './hooks/useFileTransfer';
 import { TransferProgress } from './components/TransferProgress/TransferProgress';
 import { TransferHistory } from './components/TransferHistory/TransferHistory';
 
+import { ReselectFile } from './components/ReselectFile';
+import { identify, rememberSender, restoreSender, forgetSender } from './services/SenderRecovery';
 import { createRoom } from './services/Api';
 import './index.css';
 
@@ -39,24 +41,50 @@ function App() {
   };
 
   const pendingFiles = useRef<File[]>([]);
+  const stopRecording = useRef<(() => void) | undefined>(undefined);
+  const [storageWarning, setStorageWarning] = useState(false);
+  const [preparing, setPreparing] = useState(false);
 
   useEffect(() => {
     if (urlRoomId) connect(receiverAccess(urlRoomId));
+    else {
+      const access = restoreSender();
+      if (access) {
+        stopRecording.current = rememberSender(access, () => setStorageWarning(true));
+        connect(access);
+      }
+    }
+    return () => stopRecording.current?.();
   }, [urlRoomId, connect]);
+
+  useEffect(() => {
+    if (store.isInitiator && (store.error?.code === 'INVALID_ROOM' || store.error?.code === 'PARTNER_LEFT')) {
+      stopRecording.current?.();
+      forgetSender();
+    }
+  }, [store.error, store.isInitiator]);
 
   const handleCreateRoom = async (files: File[]) => {
     if (useConnectionStore.getState().peerState === 'connecting') return;
+    if (!files.length) return;
     pendingFiles.current = files;
+    setPreparing(true);
     useConnectionStore.setState({ peerState: 'connecting', error: null });
     try {
+      const sources = [];
+      for (const file of files) sources.push(await identify(file));
       const { roomId, ownerToken } = await createRoom();
-      connect({ roomId, role: 'sender', token: ownerToken });
-      startTransfer(files);
+      const access = { roomId, role: 'sender' as const, token: ownerToken };
+      startTransfer(files, sources);
+      stopRecording.current = rememberSender(access, () => setStorageWarning(true));
+      connect(access);
       pendingFiles.current = [];
     } catch {
       useConnectionStore.setState({
         peerState: 'failed', error: { code: 'GENERIC_ERROR', message: 'Could not create a room.' },
       });
+    } finally {
+      setPreparing(false);
     }
   };
 
@@ -66,6 +94,10 @@ function App() {
   };
 
   const handleCreateNew = () => {
+    if (!isReceiveView) {
+      stopRecording.current?.();
+      forgetSender();
+    }
     disconnect(true);
     window.location.href = '/';
   };
@@ -111,13 +143,15 @@ function App() {
         {!isReceiveView ? (
           <div style={{ maxWidth: '800px', margin: '0 auto', width: '100%', animation: 'fadeIn 0.6s ease-out' }}>
             {!store.roomId ? (
-              <DropZone onFilesSelected={handleCreateRoom} />
+              preparing ? <p role="status">Checking files for recovery…</p> : <DropZone onFilesSelected={handleCreateRoom} />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
                  {store.signalingOnline
                    ? <SharePanel roomId={store.roomId} shareLink={shareLink} />
                    : <p role="status">{store.peerState === 'connected' ? 'Signaling unavailable. Transfer channel open.' : 'Room link unavailable.'}</p>}
                  <button onClick={handleCreateNew}>End room</button>
+                 {storageWarning && <p role="alert">Tab storage unavailable. Keep this tab open to finish sending.</p>}
+                 {store.peerState !== 'failed' && <ReselectFile />}
                  <TransferProgress />
               </div>
             )}

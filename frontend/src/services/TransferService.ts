@@ -37,7 +37,9 @@ export class Sender {
   private limit: () => number;
   private job?: {
     id: string;
+    requestId?: string;
     controller: AbortController;
+    pauseMessage?: string;
     outcome?: 'paused' | 'cancelled' | 'failed';
     reply?: (message: Control) => void;
   };
@@ -54,6 +56,8 @@ export class Sender {
       check(typeof data === 'string');
       const msg = parseControl(data, this.limit());
       if (msg.transferId !== job.id) return;
+      if (msg.type === 'ready' && msg.requestId !== job.requestId) return;
+      if (msg.type === 'storage-full') return this.stop('paused', 'Receiver storage is full. Free space on the receiving device, then retry.');
       if (msg.type === 'cancel') return this.stop('cancelled');
       if (msg.type === 'error') return this.stop('failed');
       check(job.reply, 'Unexpected receiver response');
@@ -74,10 +78,11 @@ export class Sender {
     this.stop('paused');
   }
 
-  private stop(outcome: 'paused' | 'cancelled' | 'failed') {
+  private stop(outcome: 'paused' | 'cancelled' | 'failed', reason?: string) {
     if (!this.job || this.job.controller.signal.aborted) return;
     this.job.outcome = outcome;
-    this.job.controller.abort(new Error(outcome === 'failed' ? 'Receiver could not verify or store the file' : outcome));
+    this.job.pauseMessage = reason;
+    this.job.controller.abort(new Error(reason ?? (outcome === 'failed' ? 'Receiver could not verify or store the file' : outcome)));
   }
 
   private notify(transferId: string, type: 'error' | 'cancel') {
@@ -117,15 +122,17 @@ export class Sender {
     const next = store().takeNext();
     if (!next) return;
     const controller = new AbortController();
-    this.job = { id: next.id, controller };
+    this.job = { id: next.id, controller, requestId: next.status === 'paused' ? crypto.randomUUID() : undefined };
     try {
       await this.send(next, controller.signal);
       controller.signal.throwIfAborted();
       store().finish(next.id, 'completed');
     } catch (error) {
-      const outcome = this.job.outcome ?? 'failed';
-      if (!this.job.outcome) this.notify(next.id, 'error');
-      store().finish(next.id, outcome, outcome === 'failed' && error instanceof Error ? error.message : undefined);
+      const outcome = this.job.outcome ?? (this.channel.readyState === 'open' ? 'failed' : 'paused');
+      if (!this.job.outcome && outcome === 'failed') this.notify(next.id, 'error');
+      const reason = controller.signal.reason ?? error;
+      const message = outcome === 'failed' && reason instanceof Error ? reason.message : this.job.pauseMessage;
+      store().finish(next.id, outcome, message);
     } finally {
       this.job = undefined;
     }
@@ -134,10 +141,11 @@ export class Sender {
   private async send(item: TransferItem, signal: AbortSignal) {
     const file = item.file!;
     const id = item.id;
+    check(item.source, 'Missing source identity');
     const chunkSize = item.metadata?.chunkSize ?? payloadSize(file.size, this.limit());
     const offer: FileMetadata = {
       type: item.status === 'paused' ? 'resume-init' : 'file-metadata', transferId: id, version: 1,
-      fileName: file.name, fileSize: file.size, fileType: file.type, chunkSize,
+      ...item.source, requestId: this.job!.requestId, chunkSize,
       totalChunks: Math.ceil(file.size / chunkSize),
     };
     validateMetadata(offer);

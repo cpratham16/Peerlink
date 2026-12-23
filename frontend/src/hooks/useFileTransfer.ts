@@ -15,12 +15,14 @@ export function useFileTransfer() {
   const queue = useTransferStore(s => s.queue);
   const id = useTransferStore(s => s.activeTransferId);
   const startTransfer = useTransferStore(s => s.enqueueFiles);
-  const transferStatus = queue.find(item => item.id === id)?.status ?? 'idle';
-  const waiting = queue.some(item => item.status === 'waiting');
+  const current = queue.find(item => item.id === id);
+  const transferStatus = current?.status ?? 'idle';
+  const waiting = queue.find(item => item.status === 'waiting');
+  const ready = !!(current?.status === 'paused' ? current.file && !current.error : waiting?.file);
 
   useEffect(() => {
     if (transfer instanceof Sender) void transfer.pump();
-  }, [transfer, id, transferStatus, waiting]);
+  }, [transfer, id, transferStatus, ready, waiting?.id]);
 
   return { startTransfer, transferStatus };
 }

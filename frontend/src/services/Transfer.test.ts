@@ -3,6 +3,7 @@ import Dexie from 'dexie';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Control, FileMetadata, Receipt } from '../types/transfer';
 import { useTransferStore } from '../store/useTransferStore';
+import { acquireTransfer, isQuotaError, recoverRoom } from './TransferStorage';
 import { Receiver } from './ReceiverService';
 import { Sender, waitForDrain } from './TransferService';
 import { cleanupCompletedTransfer, db, getChunk, getMissingRanges, getTransferSession, saveChunks } from './TransferDatabase';
@@ -29,7 +30,7 @@ const store = useTransferStore.getState;
 const id = crypto.randomUUID();
 const offer: FileMetadata = {
   type: 'file-metadata', version: 1, transferId: id, fileName: 'sample.bin',
-  fileType: 'application/octet-stream', chunkSize: 1024, fileSize: 1025, totalChunks: 2,
+  fileType: 'application/octet-stream', fingerprint: 'a'.repeat(64), chunkSize: 1024, fileSize: 1025, totalChunks: 2,
 };
 const first = new Uint8Array(1024).fill(8).buffer;
 const last = new Uint8Array([9]).buffer;
@@ -43,6 +44,7 @@ const json = JSON.stringify;
 async function receiving() {
   const channel = new Channel();
   receiver = new Receiver(channel.rtc(), 'room', limit);
+  offer.fingerprint = await computeSHA256(await new Blob([first, last]).arrayBuffer());
   receiver.receive(json(offer));
   await vi.waitFor(() => expect(channel.messages[0]?.type).toBe('ready'));
   return channel;
@@ -69,7 +71,7 @@ it('preserves sparse indices through a reopen and verifies in logical order afte
   expect((await getChunk(id, 1))?.data).toEqual(new Uint8Array(last));
   expect(await getMissingRanges(id, 2)).toEqual([{ start: 0, end: 0 }]);
   receiver = new Receiver(channel.rtc(), 'room', limit);
-  receiver.receive(json({ ...offer, type: 'resume-init' }));
+  receiver.receive(json({ ...offer, type: 'resume-init', requestId: crypto.randomUUID() }));
   await vi.waitFor(() => expect(channel.messages[1]).toMatchObject({ missing: [{ start: 0, end: 0 }] }));
   const click = vi.fn();
   vi.stubGlobal('document', { createElement: () => ({ click }) });
@@ -125,7 +127,10 @@ it('propagates write failure without reporting success', async () => {
 function sending(file = new File(['a'], 'a')) {
   const channel = new Channel();
   const sender = new Sender(channel.rtc(), limit);
-  store().enqueueFiles([file, new File(['b'], 'b'), new File(['c'], 'c')]);
+  const files = [file, new File(['b'], 'b'), new File(['c'], 'c')];
+  store().enqueueFiles(files, files.map(f => ({
+    fileName: f.name, fileSize: f.size, fileType: f.type, fingerprint: 'a'.repeat(64),
+  })));
   const [a, b, c] = store().queue;
   const run = sender.pump();
   const ready = (transferId: string) => sender.receive(json({
@@ -279,4 +284,89 @@ it('declines files too large to save in browsers without a streaming picker', as
   await vi.waitFor(() => expect(channel.messages[0]?.type).toBe('error'));
   expect(await getTransferSession(id)).toBeUndefined();
   expect(store().queue[0].error).toMatch(/256 MiB/);
+});
+
+it('recovers exact sparse progress after a hard reload, tolerates repeated resume and checks the final bytes', async () => {
+  const parts = [first, new Uint8Array(1024).fill(5).buffer, first, first, last];
+  const digest = await computeSHA256(await new Blob(parts).arrayBuffer());
+  const meta = { ...offer, fingerprint: digest, totalChunks: 5, fileSize: 4097 };
+  await db.transfers.add({
+    ...meta, id, direction: 'receive', status: 'transferring', receivedChunks: 0, roomId: 'room',
+    createdAt: Date.now(), updatedAt: Date.now(),
+  });
+  await saveChunks(id, [1, 3].map(index => ({ index, data: new Uint8Array(parts[index]) })));
+  db.close();
+  await db.open();
+  expect(await recoverRoom('other')).toEqual([]);
+  store().restore(await recoverRoom('room'));
+  expect(store().queue[0]).toMatchObject({ committedBytes: 2048, status: 'paused', progress: { chunksTransferred: 2 } });
+  const channel = new Channel();
+  receiver = new Receiver(channel.rtc(), 'room', limit);
+  const request = { ...meta, type: 'resume-init', requestId: crypto.randomUUID() };
+  receiver.receive(json(request));
+  receiver.receive(json(request));
+  await vi.waitFor(() => expect(channel.messages).toMatchObject([{
+    type: 'ready', requestId: request.requestId,
+    missing: [{ start: 0, end: 0 }, { start: 2, end: 2 }, { start: 4, end: 4 }],
+  }]));
+  const click = vi.fn();
+  vi.stubGlobal('document', { createElement: () => ({ click }) });
+  for (const index of [3, 2, 2, 4, 0]) receiver.receive(frame(id, index, parts[index]));
+  receiver.receive(json({ ...done, fileSize: 4097, totalChunks: 5, rootHash: digest }));
+  await vi.waitFor(() => expect(channel.messages[1]?.type).toBe('ack'));
+  expect(await getTransferSession(id)).toMatchObject({ receivedChunks: 5, receivedBytes: 4097 });
+  expect(click).toHaveBeenCalledOnce();
+});
+
+it('excludes the final partial chunk from outstanding quota and restores it exactly', async () => {
+  await receiving();
+  receiver.receive(frame(id, 1, last));
+  await vi.waitFor(() => expect(store().queue[0].progress.bytesTransferred).toBe(1));
+  await receiver.close();
+  const [restored] = await recoverRoom('room');
+  expect(restored.committedBytes).toBe(1);
+  expect((await getTransferSession(id))?.receivedBytes).toBe(1);
+  const channel = new Channel();
+  receiver = new Receiver(channel.rtc(), 'room', limit);
+  vi.stubGlobal('navigator', { userAgent: navigator.userAgent, storage: { estimate: async () => ({ usage: 1, quota: 1025 }) } });
+  receiver.receive(json({ ...offer, type: 'resume-init', requestId: crypto.randomUUID() }));
+  await vi.waitFor(() => expect(channel.messages[0]?.type, store().queue[0].error ?? 'no error').toBe('ready'));
+});
+
+it.each(['room', 'fingerprint', 'geometry'])('rejects changed %s on resume and leaves stored indices intact', async change => {
+  await receiving();
+  receiver.receive(frame(id, 1, last));
+  await vi.waitFor(() => expect(store().queue[0].progress.bytesTransferred).toBe(1));
+  await receiver.close();
+  const channel = new Channel();
+  receiver = new Receiver(channel.rtc(), change === 'room' ? 'other-room' : 'room', limit);
+  receiver.receive(json({ ...offer, type: 'resume-init', requestId: crypto.randomUUID(),
+    fingerprint: change === 'fingerprint' ? '1'.repeat(64) : offer.fingerprint,
+    ...(change === 'geometry' ? { chunkSize: 1025, totalChunks: 1 } : {}),
+  }));
+  await vi.waitFor(() => expect(channel.messages[0]?.type).toBe('error'));
+  expect((await getChunk(id, 1))?.data).toEqual(new Uint8Array(last));
+  expect((await getTransferSession(id))?.status).toBe('paused');
+  expect(store().queue[0].status).toBe('paused');
+});
+
+it('rejects stale replies and excessive or unsafe range lists', () => {
+  const request = { ...offer, type: 'resume-init' as const, requestId: crypto.randomUUID() };
+  const ready = { version: 1 as const, type: 'ready' as const, transferId: id, chunkSize: 1024,
+    missing: [], requestId: request.requestId };
+  expect(() => validateReady(request, { ...ready, requestId: crypto.randomUUID() })).toThrow();
+  for (const missing of [[{ start: -1, end: 1 }], [{ start: 1, end: 2 }], [{ start: 0.1, end: 1 }],
+    Array(513).fill({ start: 0, end: 1 })]) {
+    expect(() => validateReady(request, { ...ready, missing })).toThrow();
+  }
+});
+
+it('locks active copies and recognizes wrapped quota failures', async () => {
+  await receiving();
+  await expect(acquireTransfer(id)).rejects.toThrow(/in use/);
+  expect(isQuotaError({ failures: [new DOMException('full', 'QuotaExceededError')] })).toBe(true);
+  expect(isQuotaError(new Error('generic'))).toBe(false);
+  await receiver.close();
+  const release = await acquireTransfer(id);
+  release();
 });

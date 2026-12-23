@@ -15,15 +15,15 @@ progress:
 # PeerLink — Project State
 
 **Version:** v1.0
-**Status:** M3 transfer protocol implemented
+**Status:** M4 reload and save recovery implemented
 **Current Phase:** 7
-**Next action** — [M4 durable resume and saving](../docs/IMPLEMENTATION_PLAN.md#m4--finish-durable-resume-and-saving)
+**Next action** — [M5 performance, usability and accessibility](../docs/IMPLEMENTATION_PLAN.md#m5--performance-usability-and-accessibility)
 
 ## Project Reference
 
 See the [audit](../docs/REPOSITORY_AUDIT.md) and [implementation plan](../docs/IMPLEMENTATION_PLAN.md).
 
-M3 local validation passed the production build, lint, 33 frontend tests, 22 backend tests and nine standard Chrome scenarios. The optional boundary suite checked nine additional files over loopback WebRTC with a test writer. The 1 GiB group ran before the last save-capability guard and receipt replay changes. Live TURN, other browsers, physical devices and actual native picker writes still need release testing.
+M4 passed the production build, lint, 43 frontend tests, 22 backend tests, 18 standard Chrome scenarios and nine optional boundary transfers. The browser suite checked reload, file reselection, quota handling, save recovery and cross-tab deletion during a streaming write. See [transfer validation](../docs/TRANSFER_PROTOCOL.md#validation). Live TURN, additional browser engines, physical devices and actual native picker writes still need release testing.
 
 **Core value:** Browser-to-browser file transfer without application-server file storage.
 **Current focus:** Phase 07 — hardening-testing-polish
