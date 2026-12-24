@@ -76,7 +76,8 @@ jobs:
     needs: backend
     env:
       BUILD_REVISION: ${{ github.sha }}
-    runs-on: ubuntu-latest
+    # Keep the browser system libraries on a fixed Ubuntu release.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +94,9 @@ jobs:
       - run: npm --prefix frontend run build
       - run: ./gradlew bootJar --no-daemon
         working-directory: backend
-      - run: npx playwright install --with-deps chromium firefox webkit
+      - name: Install release browsers and system dependencies
+        timeout-minutes: 7
+        run: npx playwright install --with-deps chromium firefox webkit
       - name: Start disposable TLS deployment
         run: |
           mkdir -p build/tls

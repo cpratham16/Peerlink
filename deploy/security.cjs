@@ -83,7 +83,8 @@ if (failed) process.exitCode = 1;
 else if (bundle) {
   const files = ['deploy/preflight.cjs', 'deploy/no-relay', 'deploy/production.env.example',
     'deploy/monitoring/alerts.yml', 'deploy/monitoring/prometheus.yml', 'docs/DEPLOYMENT.md',
-    'docs/validation/PRODUCTION.md'];
+    'docs/validation/PRODUCTION.md', 'docs/validation/M6.md', 'docs/validation/M5.md',
+    'docs/SIGNALING.md', 'docs/TRANSFER_PROTOCOL.md'];
   for (const file of files) {
     const target = path.join(output, file);
     mkdirSync(path.dirname(target), { recursive: true });
