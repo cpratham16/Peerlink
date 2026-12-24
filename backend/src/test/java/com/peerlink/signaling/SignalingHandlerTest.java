@@ -49,6 +49,29 @@ class SignalingHandlerTest {
         assertEquals(code, last(id).path("code").asString(), () -> last(id).toString());
     }
 
+    @Test void concurrent_candidates_arrive_once_only_at_the_paired_socket() throws Exception {
+        pair();
+        received.get("receiver").clear();
+        var expected = new HashSet<String>();
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            var results = new ArrayList<java.util.concurrent.Future<Void>>();
+            for (int i = 0; i < 64; i++) {
+                var value = "candidate:" + i;
+                expected.add(value);
+                results.add(pool.submit(() -> {
+                    send("sender", "ice-candidate", "candidate", Map.of("candidate", value, "sdpMid", "0"));
+                    return null;
+                }));
+            }
+            for (var result : results) result.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        var messages = received.get("receiver");
+        assertEquals(expected.size(), messages.size());
+        for (var message : messages) assertTrue(expected.remove(message.at("/candidate/candidate").asString()));
+        assertTrue(expected.isEmpty());
+        assertTrue(received.get("outsider").isEmpty());
+    }
+
     @Test void owner_claim_requires_private_token() throws Exception {
         send("outsider", "join", "role", "sender", "token", room.roomId());
         assertError("outsider", "FORBIDDEN");

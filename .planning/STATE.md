@@ -4,7 +4,7 @@ milestone: v1.0
 milestone_name: milestone
 current_phase: 7
 status: hardening
-last_updated: "2026-12-23"
+last_updated: "2026-12-24"
 progress:
   total_phases: 7
   completed_phases: 6
@@ -23,7 +23,7 @@ progress:
 
 See the [audit](../docs/REPOSITORY_AUDIT.md) and [implementation plan](../docs/IMPLEMENTATION_PLAN.md).
 
-At M5 the production build, lint, 52 frontend tests, 22 backend tests and 23 local browser scenarios passed. The [M5 report](../docs/validation/M5.md) records performance and keyboard, theme and viewport checks. The release matrix still needs manual screen-reader listening, physical phones, other engines, native save dialogs and live TURN validation.
+M6 verified the production build, lint, 52 frontend tests and 26 backend tests. The [M5 report](../docs/validation/M5.md) records performance and accessibility measurements. [M6](../docs/validation/M6.md) adds local Chrome and Firefox transfers over the TLS deployment, a forced relay and server restart. Safari, physical phones, screen-reader listening, native save dialogs, separate networks and live provider validation remain open.
 
 **Core value:** Browser-to-browser file transfer without application-server file storage.
 **Current focus:** Phase 07 — hardening-testing-polish
