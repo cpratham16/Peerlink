@@ -135,7 +135,7 @@ test('exact file delivery, occupied room, signaling reconnect and peer rebuild',
 
   await receiver.evaluate(() => window.signals.at(-1).close());
   await expect.poll(() => receiver.evaluate(() => window.signals.length)).toBe(2);
-  await expect(receiver.getByText('Public fallback')).toBeVisible();
+  await expect(receiver.getByText('STUN only')).toBeVisible();
   await expect.poll(() => receiver.evaluate(() => window.pairs)).toBe(3);
   expect(await receiver.evaluate(() => window.connections.length)).toBe(1);
 

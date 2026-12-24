@@ -4,6 +4,12 @@ on:
   push:
     branches: [main, 'codex/**']
   pull_request:
+  workflow_dispatch:
+    inputs:
+      large_files:
+        description: Include byte checks around 1 MiB, 100 MiB and 1 GiB
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,6 +38,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - run: echo "423cb469ccc0ecc31f0e4e1c309976198ccb734cdcbb7029d4bda0f18f57e8d9  backend/gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,7 +49,7 @@ jobs:
       - run: git diff --exit-code
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     needs: [frontend, backend]
     steps:
       - uses: actions/checkout@v4
@@ -62,3 +69,37 @@ jobs:
       - run: npm --prefix frontend ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+        env:
+          PEERLINK_LARGE_TESTS: ${{ inputs.large_files && '1' || '0' }}
+
+  release:
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci && npm --prefix frontend ci
+      - run: npm audit --audit-level=high && npm --prefix frontend audit --audit-level=high
+      - run: npm --prefix frontend run build
+      - run: ./gradlew bootJar --no-daemon
+        working-directory: backend
+      - run: npx playwright install --with-deps chromium firefox
+      - name: Start disposable TLS deployment
+        run: |
+          mkdir -p build/tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+            -keyout build/tls/localhost.key -out build/tls/localhost.crt
+          docker compose --env-file deploy/smoke.env -p peerlink-m6 up --wait --build --wait-timeout 120
+      - run: node deploy/smoke.cjs
+      - run: node deploy/security.cjs
+        if: ${{ !cancelled() }}
+      - run: docker compose --env-file deploy/smoke.env -p peerlink-m6 down
+        if: always()

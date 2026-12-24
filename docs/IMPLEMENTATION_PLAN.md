@@ -152,7 +152,7 @@ Acceptance: keyboard-only complete workflow; manual screen-reader/mobile review;
 
 ## M6 — Deployment and release validation
 
-Suggested PR: codex/release-readiness
+Implemented on `codex/release-readiness`. See [deployment](DEPLOYMENT.md) and [validation status](validation/M6.md). Release approval and tagging remain open.
 
 - Add deployment configuration and a runbook covering HTTPS/WSS, SPA receive routes, health/readiness, allowed origins, provider configuration, shutdown and rollback.
 - Explicitly support one signaling instance initially. Record restart/reconnect effects and limits.
@@ -183,9 +183,9 @@ For each result record commit SHA, versions, file sizes, duration, peak memory w
 - [ ] Sequential files and cancellation pass with delayed receive processing.
 - [ ] Reload/reconnect recovery is byte-exact on supported paths.
 - [ ] No premature sender success; receiver and save states are truthful.
-- [ ] Room isolation, resource bounds and secret-redaction tests pass.
+- [x] Room isolation, resource bounds and secret-redaction tests pass.
 - [ ] Browser/network matrix recorded; published file-size limits match evidence.
-- [ ] Deployment, monitoring, retention and rollback documented.
+- [x] Deployment, monitoring, retention and rollback documented.
 - [ ] Existing requirements reconciled with evidence, including corrected TURN/privacy claims.
 
 ## After v1
@@ -194,11 +194,11 @@ Prioritize from user feedback: previews, batch download, richer history and tran
 
 ## Progress on 2026-12-23
 
-M0 preserved the original working tree locally and imported a source snapshot onto the GitHub documentation history. The original local history and local tooling remain separate. A pattern scan of both new source commits found no matching private keys, common provider tokens or machine paths. Public TURN fallback settings remain in the service. License selection remains with the owner.
+M0 preserved the original working tree locally and imported a source snapshot onto the GitHub documentation history. The original local history and local tooling remain separate. A pattern scan of both new source commits found no matching private keys, common provider tokens or machine paths. M6 removed the original public TURN fallback settings. License selection remains with the owner.
 
 M1 restored the TypeScript build, lint and Java tests. It added Vitest coverage, a GitHub Actions workflow and shared endpoint configuration. The local clean clone passed both npm installs, build, lint, 8 frontend tests and 23 backend tests. See the [setup instructions](../README.md).
 
 M2 implemented [room isolation and connection recovery](SIGNALING.md). The server enforces two participants. Tests cover role checks, reconnect leases, TURN rotation, retry limits and local browser transfers. A live provider and off-LAN network matrix remain open.
 
-M3 introduced [indexed frames, receipts and cancellation](TRANSFER_PROTOCOL.md). M4 restores the pending queue and receiver progress, verifies reselected files and supports retries after quota or save failures. The M4 production build, lint, 43 frontend tests and 22 backend tests passed locally. The optional Chrome suite checked every byte for transfers immediately below, at and above 1 MiB, 100 MiB and 1 GiB over loopback WebRTC. M5 added sampled progress, delivery receipts, explicit consent, responsive layouts and keyboard workflows. See [M5 validation](validation/M5.md) before continuing with M6.
+M3 introduced [indexed frames, receipts and cancellation](TRANSFER_PROTOCOL.md). M4 restores the pending queue and receiver progress, verifies reselected files and supports retries after quota or save failures. The M4 production build, lint, 43 frontend tests and 22 backend tests passed locally. The optional Chrome suite checked every byte for transfers immediately below, at and above 1 MiB, 100 MiB and 1 GiB over loopback WebRTC. M5 added sampled progress, delivery receipts, explicit consent, responsive layouts and keyboard workflows. See [M5 validation](validation/M5.md) and [M6 release evidence](validation/M6.md).
 

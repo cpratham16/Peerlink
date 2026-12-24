@@ -1,11 +1,11 @@
 package com.peerlink.signaling;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.MapperFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectReader;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectReader;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.core.StreamReadFeature;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
@@ -26,7 +26,7 @@ public class SignalingHandler extends TextWebSocketHandler {
         this.mapper = mapper;
         reader = JsonMapper.builder().disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
                 .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT, DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .build().readerFor(SignalingMessage.class);
     }
@@ -46,7 +46,7 @@ public class SignalingHandler extends TextWebSocketHandler {
         SignalingMessage msg = null;
         try {
             msg = reader.readValue(message.getPayload());
-        } catch (IOException ignored) {
+        } catch (tools.jackson.core.JacksonException ignored) {
             // Malformed input still counts against the socket's message budget.
         }
         deliver(sessions.handle(socket.getId(), msg));

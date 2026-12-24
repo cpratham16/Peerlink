@@ -1,6 +1,6 @@
 # PeerLink signaling and recovery
 
-Deploy the M2 client and server together. Older clients lack role tokens and generation numbers. Run a single signaling instance. Restarting it invalidates in-memory rooms. A healthy WebRTC connection can continue to transfer data independently, but after a server restart both peers need a new room to negotiate again.
+Deploy the matching client and server together. Older clients lack role tokens and generation numbers. Run a single signaling instance. Restarting it invalidates in-memory rooms. A healthy WebRTC connection can continue to transfer data independently, but after a server restart both peers need a new room to negotiate again.
 
 ## Admission
 
@@ -41,4 +41,4 @@ Each pairing increments the generation. Old messages cannot change the new negot
 
 With both Metered variables set, the server uses the [credential creation endpoint](https://www.metered.ca/docs/turn-rest-api/post-create-credential/) to provision a short-lived credential shared across sessions. It requests 45 minutes and accepts returned durations from 10 to 45 minutes. It waits two minutes for propagation, starts rotation six minutes before expiry and stops handing out credentials in the last minute. Invalid responses and failed refreshes retain a still-valid credential. The provider secret stays server-side.
 
-Startup, missing configuration or lack of a valid credential selects the existing public STUN and TURN fallback. The UI displays relay configuration separately from the selected ICE route. While the channel is open it checks the selected pair every ten seconds. Either relay candidate yields a relayed route. Missing or incomplete evidence yields an unknown route. Candidate addresses are never added to the display or history. Automated tests use a fake provider and local host candidates. Live relay authentication and off-LAN behavior remain release checks.
+Startup, missing configuration or lack of a valid credential selects Google STUN only. No shared public TURN password is supplied. Networks requiring a relay may fail until the managed credential becomes available. The UI displays relay configuration separately from the selected ICE route. While the channel is open it checks the selected pair every ten seconds. Either relay candidate yields a relayed route. Missing or incomplete evidence yields an unknown route. Candidate addresses are never added to the display or history. Automated tests use a fake provider and local host candidates. Live relay authentication and off-LAN behavior remain release checks.

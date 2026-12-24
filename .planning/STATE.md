@@ -15,15 +15,15 @@ progress:
 # PeerLink — Project State
 
 **Version:** v1.0
-**Status:** M5 performance and usability improvements implemented
+**Status:** M6 deployment and operational checks implemented, release validation open
 **Current Phase:** 7
-**Next action** — [M6 deployment and release validation](../docs/IMPLEMENTATION_PLAN.md#m6--deployment-and-release-validation)
+**Next action** — Complete the outstanding [release matrix](../docs/validation/M6.md) before tagging.
 
 ## Project Reference
 
 See the [audit](../docs/REPOSITORY_AUDIT.md) and [implementation plan](../docs/IMPLEMENTATION_PLAN.md).
 
-The production build, lint, 52 frontend tests, 22 backend tests and 23 local browser scenarios passed. The [M5 report](../docs/validation/M5.md) records performance and keyboard, theme and viewport checks. The release matrix still needs manual screen-reader listening, physical phones, other engines, native save dialogs and live TURN validation.
+At M5 the production build, lint, 52 frontend tests, 22 backend tests and 23 local browser scenarios passed. The [M5 report](../docs/validation/M5.md) records performance and keyboard, theme and viewport checks. The release matrix still needs manual screen-reader listening, physical phones, other engines, native save dialogs and live TURN validation.
 
 **Core value:** Browser-to-browser file transfer without application-server file storage.
 **Current focus:** Phase 07 — hardening-testing-polish
@@ -46,7 +46,7 @@ The production build, lint, 52 frontend tests, 22 backend tests and 23 local bro
 - Spring Boot raw WebSocket TextWebSocketHandler — clean state machine mapping
 - Dexie stores received bytes and session metadata in IndexedDB.
 - Both peers negotiate a chunk size that fits the channel. See [transfer protocol v1](../docs/TRANSFER_PROTOCOL.md).
-- TURN may relay encrypted traffic. Public relay fallback is enabled.
+- TURN may relay encrypted traffic. Without managed credentials the fallback is STUN only.
 - M2 enforces one sender and one receiver per room. See [signaling](../docs/SIGNALING.md).
 
 ## Local research archives

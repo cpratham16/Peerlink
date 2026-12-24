@@ -1,0 +1,70 @@
+name: peerlink
+services:
+  signaling:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      target: signaling
+    image: peerlink-signaling:${RELEASE:-local}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      FRONTEND_URL: https://${PUBLIC_HOST:?Set PUBLIC_HOST}${ORIGIN_PORT:-}
+      METERED_DOMAIN: ${METERED_DOMAIN:-}
+    secrets:
+      - source: relay
+        target: metered.secret-key
+    ports:
+      - "127.0.0.1:${METRICS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/actuator/health/readiness"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+    stop_grace_period: 35s
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    networks:
+      private:
+        ipv4_address: 172.29.73.3
+  edge:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      target: edge
+    image: peerlink-edge:${RELEASE:-local}
+    depends_on:
+      signaling:
+        condition: service_healthy
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST}
+      ORIGIN_PORT: ${ORIGIN_PORT:-}
+      NGINX_ENVSUBST_FILTER: "^(PUBLIC_HOST|ORIGIN_PORT)$$"
+    ports:
+      - "${HTTP_BIND:-80}:80"
+      - "${HTTPS_BIND:-443}:443"
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /etc/nginx/conf.d]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    secrets: [certificate, key]
+    networks:
+      private:
+        ipv4_address: 172.29.73.2
+networks:
+  private:
+    ipam:
+      config:
+        - subnet: 172.29.73.0/24
+secrets:
+  certificate:
+    file: ${TLS_CERT_FILE:?Supply the TLS certificate chain file}
+  key:
+    file: ${TLS_KEY_FILE:?Supply the TLS private key file}
+  relay:
+    file: ${METERED_SECRET_FILE:-./deploy/no-relay}

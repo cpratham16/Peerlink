@@ -16,17 +16,7 @@ Share files without storing them on the signaling server.
 
 ### Active
 
-- [ ] Peer connection established via WebSocket signaling with a defined state machine (IDLE → OFFERING → ANSWERING → CONNECTED → DISCONNECTED)
-- [ ] Adaptive chunk sizing based on file size tier (Tiny <1MB → 16KB, Medium 1–100MB → 64KB, Large 100MB–1GB → 256KB, Huge >1GB → 1MB)
-- [ ] Backpressure / flow control merged into chunk transfer loop (bufferedAmount high watermark check, back-off strategy)
-- [ ] Checksum per chunk for corruption detection (CRC32 for medium, SHA-256 + Merkle tree for large/huge)
-- [ ] Metadata header sent before each binary chunk; transfer-complete signal from sender
-- [ ] Resume transfer protocol: IndexedDB state persistence on receiver, NACK list on reconnect, sender re-sequences missing chunks only
-- [ ] QR code sharing for mobile-friendly session invite
-- [ ] Shareable link / room code sharing
-- [ ] Full-featured React frontend with dark/light mode toggle, drag-and-drop, transfer history, speed metrics, progress visualization
-- [ ] Spring Boot backend handling signaling, STUN/TURN config, and session management
-- [ ] File preview for common types (images, PDFs, text) — post-transfer or inline
+See the [current requirements](REQUIREMENTS.md) and [release gates](../docs/validation/M6.md). File previews remain a post-v1 feature.
 
 ### Out of Scope
 
@@ -40,16 +30,16 @@ Share files without storing them on the signaling server.
 
 - **P2P via WebRTC**: Browser DataChannel API carries all file bytes; signaling server only bootstraps the WebRTC handshake
 - **Signaling state machine**: States prevent race conditions during rapid offer/answer exchanges and enable safe reconnection
-- **Chunking tiers**: Four tiers sized to balance JSON overhead, WebRTC MTU, chunk-event count, and resume granularity
+- **Chunking tiers**: Tier preferences capped by SCTP and the protocol's 256 KiB ceiling, including a 47-byte binary header
 - **Verification tiers**: SHA-256 whole-file for tiny, CRC32 per chunk for medium, SHA-256 per chunk + Merkle tree for large, Merkle + IndexedDB offset map for huge
-- **IndexedDB for resume**: Received bytes persist locally. End-to-end reload recovery remains open in M4.
+- **IndexedDB for resume**: Received bytes persist locally. Both tabs can recover during the live room lease.
 - **Stitch for UI design**: Frontend design contracts generated via Stitch MCP before coding
 - **Target users**: Developers, teams, and power users who want fast, private, zero-cost file handoffs without cloud overhead
 
 ## Constraints
 
 - **Tech Stack — Frontend**: React (Vite), vanilla CSS or CSS Modules, Stitch for UI design spec
-- **Tech Stack — Backend**: Spring Boot (Java/Kotlin), WebSocket (STOMP or raw WS), STUN/TURN via Coturn or public STUN
+- **Tech Stack — Backend**: Spring Boot (Java/Kotlin), raw WebSocket, Google STUN and optional managed Metered TURN
 - **Browser API**: WebRTC DataChannel, IndexedDB, Web Crypto API, File System Access API (where supported)
 - **File Size**: Browser storage, available memory and save support limit file size. Validate each supported path in M4 and M6.
 - **Security**: DTLS encryption is default WebRTC behavior; no additional TLS overhead needed for data channel

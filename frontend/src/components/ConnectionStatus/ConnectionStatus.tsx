@@ -13,7 +13,7 @@ export function ConnectionStatus() {
         {open ? 'SECURE' : peerState.toUpperCase()}
       </span>
       {open && <span>{route ? route + ' connection' : 'Route unknown'}</span>}
-      <span>Relay setup · <span>{fallback ? 'Public fallback' : signalingOnline ? 'Metered' : 'Pending'}</span></span>
+      <span>Relay setup · <span>{fallback ? 'STUN only' : signalingOnline ? 'Metered' : 'Pending'}</span></span>
     </div>
   );
 }

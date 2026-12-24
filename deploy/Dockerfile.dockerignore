@@ -1,0 +1,4 @@
+**
+!backend/build/libs/peerlink.jar
+!frontend/dist/**
+!deploy/edge.conf.template

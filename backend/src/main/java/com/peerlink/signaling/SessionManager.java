@@ -76,7 +76,14 @@ public class SessionManager {
         return new Delivery(peer.socket, body);
     }
 
-    private static List<Delivery> error(Peer peer, String code) {
+    private long rejections;
+
+    public synchronized int roomCount() { return rooms.size(); }
+    public synchronized int socketCount() { return peers.size(); }
+    public synchronized long rejections() { return rejections; }
+
+    private List<Delivery> error(Peer peer, String code) {
+        rejections++;
         return List.of(to(peer, "error", "code", code));
     }
 

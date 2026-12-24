@@ -36,7 +36,11 @@ Open [localhost on port 5173](http://localhost:5173). Select a small test file a
 
 The defaults work locally without an environment file. For a separate backend, copy [the frontend example](frontend/.env.example) to `frontend/.env.local` and set `VITE_API_URL` to the backend origin. Signaling uses the matching WebSocket origin and `/ws/signal` unless `VITE_WS_URL` overrides it. Use HTTPS and WSS on remote hosts. Route receive links under `/receive/` to the SPA.
 
-Set `FRONTEND_URL` on the server for a different browser origin. Setting both `METERED_DOMAIN` and `METERED_SECRET_KEY` enables automatic creation and rotation of short-lived Metered TURN credentials. Keep those values out of frontend configuration. Missing configuration or provider failure activates the existing public STUN and TURN fallback. Relay availability is unverified.
+Set `FRONTEND_URL` on the server for a different browser origin. Setting both `METERED_DOMAIN` and `METERED_SECRET_KEY` enables automatic creation and rotation of short-lived Metered TURN credentials. Keep those values out of frontend configuration. When no valid managed credential is available, the client uses public STUN only. Some networks require TURN. Live relay availability remains unverified.
+
+## Deployment and release checks
+
+The [deployment runbook](docs/DEPLOYMENT.md) covers the single-instance TLS deployment, certificate and provider setup, private health and Prometheus endpoints, smoke tests, scans and rollback. Use a fresh deployment with the matching client and server. See [M6 validation and remaining release gates](docs/validation/M6.md) before publishing a release.
 
 ## Verify changes
 

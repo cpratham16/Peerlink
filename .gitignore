@@ -31,3 +31,8 @@ frontend/dist/
 frontend/node_modules/
 /test-results/
 /playwright-report/
+*.pem
+*.key
+*.p12
+*.pfx
+/deploy/secrets/

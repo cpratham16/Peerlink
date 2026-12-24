@@ -1,6 +1,6 @@
 package com.peerlink.signaling;
 
-import com.fasterxml.jackson.databind.*;
+import tools.jackson.databind.*;
 import com.peerlink.room.RoomResponse;
 import org.junit.jupiter.api.*;
 import org.springframework.web.socket.*;
@@ -41,12 +41,12 @@ class SignalingHandlerTest {
     void pair() throws Exception {
         send("sender", "join", "role", "sender", "token", room.ownerToken());
         send("receiver", "join", "role", "receiver", "token", UUID.randomUUID().toString());
-        assertEquals("paired", last("sender").path("type").asText());
+        assertEquals("paired", last("sender").path("type").asString());
         assertFalse(received.toString().contains(room.ownerToken()));
     }
 
     void assertError(String id, String code) {
-        assertEquals(code, last(id).path("code").asText(), () -> last(id).toString());
+        assertEquals(code, last(id).path("code").asString(), () -> last(id).toString());
     }
 
     @Test void owner_claim_requires_private_token() throws Exception {
@@ -61,7 +61,7 @@ class SignalingHandlerTest {
         pair();
         var second = sessions.createRoom();
         send("outsider", "join", "roomId", second.roomId(), "role", "sender", "token", second.ownerToken());
-        var outsideId = last("outsider").get("peerId").asText();
+        var outsideId = last("outsider").get("peerId").asString();
         send("outsider", "offer", "sdp", "offer");
         assertError("outsider", "FORBIDDEN");
         send("sender", "offer", "sdp", "offer", "targetId", outsideId);
@@ -71,13 +71,13 @@ class SignalingHandlerTest {
         send("receiver", "answer", "sdp", "answer");
         assertError("receiver", "INVALID_TRANSITION");
         send("sender", "offer", "sdp", "offer");
-        assertEquals("offer", last("receiver").get("sdp").asText());
+        assertEquals("offer", last("receiver").get("sdp").asString());
         assertEquals(received.get("sender").getFirst().get("peerId"), last("receiver").get("peerId"));
         send("receiver", "answer", "sdp", "answer");
         send("sender", "connected");
         send("receiver", "connected");
         send("sender", "ice-candidate", "candidate", Map.of("candidate", "candidate:1", "sdpMid", "0"));
-        assertEquals("ice-candidate", last("receiver").get("type").asText());
+        assertEquals("ice-candidate", last("receiver").get("type").asString());
         assertEquals(2, received.get("outsider").size());
     }
 
@@ -92,24 +92,24 @@ class SignalingHandlerTest {
         assertError("sender", "INVALID_MESSAGE");
         send("sender", "resume-init");
         assertError("sender", "INVALID_MESSAGE");
-        assertEquals("paired", last("receiver").path("type").asText());
+        assertEquals("paired", last("receiver").path("type").asString());
         send("sender", "offer", "generation", 2, "sdp", "new");
-        assertEquals("new", last("receiver").path("sdp").asText());
+        assertEquals("new", last("receiver").path("sdp").asString());
     }
 
     @Test void only_lease_holder_can_rejoin_and_resume_connected_pair() throws Exception {
         pair();
-        String ownerId = received.get("sender").getFirst().get("peerId").asText();
+        String ownerId = received.get("sender").getFirst().get("peerId").asString();
         send("sender", "offer", "sdp", "offer");
         send("receiver", "answer", "sdp", "answer");
         send("sender", "connected");
         send("receiver", "connected");
         handler.afterConnectionClosed(sockets.get("sender"), CloseStatus.NORMAL);
-        assertEquals("peer-offline", last("receiver").get("type").asText());
+        assertEquals("peer-offline", last("receiver").get("type").asString());
         send("outsider", "join", "role", "sender", "token", UUID.randomUUID().toString());
         assertError("outsider", "FORBIDDEN");
         send("outsider", "join", "role", "sender", "token", room.ownerToken(), "live", true);
-        assertEquals(ownerId, last("receiver").get("peerId").asText());
+        assertEquals(ownerId, last("receiver").get("peerId").asString());
         assertTrue(last("receiver").get("live").asBoolean());
         assertEquals(2, last("receiver").get("generation").asLong());
     }
@@ -131,7 +131,7 @@ class SignalingHandlerTest {
         send("receiver", "leave");
         handler.afterConnectionClosed(sockets.get("receiver"), CloseStatus.NORMAL);
         assertFalse(sessions.exists(room.roomId()));
-        assertEquals("ended", last("sender").get("type").asText());
+        assertEquals("ended", last("sender").get("type").asString());
         assertEquals(3, received.get("sender").size());
     }
 

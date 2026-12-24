@@ -147,7 +147,8 @@ export class PeerSession {
     const pc = new RTCPeerConnection({ iceServers: this.servers, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' });
     this.pc = pc;
     pc.onicecandidate = ({ candidate }) => {
-      if (candidate && pc === this.pc && this.paired) this.send('ice-candidate', { candidate: candidate.toJSON() });
+      // Firefox also emits an empty end-of-candidates marker. Only forward actual routes.
+      if (candidate?.candidate && pc === this.pc && this.paired) this.send('ice-candidate', { candidate: candidate.toJSON() });
     };
     pc.onconnectionstatechange = () => {
       if (pc !== this.pc) return;

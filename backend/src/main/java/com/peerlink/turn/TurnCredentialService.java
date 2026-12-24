@@ -6,7 +6,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
+import java.net.URI;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.time.Clock;
@@ -19,7 +20,10 @@ public class TurnCredentialService {
     private static final Logger log = LoggerFactory.getLogger(TurnCredentialService.class);
     private static final String STUN = "stun:stun.l.google.com:19302";
     private static final int TTL = 2700;
-    private final RestTemplate http;
+    interface Issuer {
+        Credential create(URI endpoint, Map<String, Object> body);
+    }
+    private final Issuer issuer;
     private final Clock clock;
     private volatile Lease current;
     private Lease pending;
@@ -34,12 +38,13 @@ public class TurnCredentialService {
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(2500);
         factory.setReadTimeout(4000);
-        http = new RestTemplate(factory);
+        var client = RestClient.builder().requestFactory(factory).build();
+        issuer = (uri, body) -> client.post().uri(uri).body(body).retrieve().body(Credential.class);
         clock = Clock.systemUTC();
     }
 
-    TurnCredentialService(RestTemplate http, Clock clock) {
-        this.http = http;
+    TurnCredentialService(Issuer issuer, Clock clock) {
+        this.issuer = issuer;
         this.clock = clock;
     }
 
@@ -57,7 +62,7 @@ public class TurnCredentialService {
         try {
             var uri = UriComponentsBuilder.fromUriString("https://" + domain + ".metered.live/api/v1/turn/credential")
                     .queryParam("secretKey", "{secret}").encode().buildAndExpand(secret).toUri();
-            var result = http.postForObject(uri, Map.of("expiryInSeconds", TTL, "label", "peerlink"), Credential.class);
+            var result = issuer.create(uri, Map.of("expiryInSeconds", TTL, "label", "peerlink"));
             if (result == null || result.expiryInSeconds() < 600 || result.expiryInSeconds() > TTL
                     || result.username() == null || result.username().isBlank()
                     || result.password() == null || result.password().isBlank()
@@ -71,18 +76,14 @@ public class TurnCredentialService {
                     new IceServersResponse.IceServer("turns:global.relay.metered.ca:443?transport=tcp", result.username(), result.password())));
             pending = new Lease(clock.instant().plusSeconds(120), now.plusSeconds(result.expiryInSeconds()), response);
         } catch (RuntimeException ex) {
-            log.warn("TURN refresh failed ({})", ex.getClass().getSimpleName());
+            log.warn("TURN refresh failed. Retaining any unexpired lease.");
         }
     }
 
     public IceServersResponse getCredentials() {
         Lease lease = current;
         if (lease != null && clock.instant().plusSeconds(60).isBefore(lease.expires())) return lease.response();
-        var fallback = new IceServersResponse(List.of(
-                new IceServersResponse.IceServer(STUN),
-                new IceServersResponse.IceServer("turn:openrelay.metered.ca:80", "openrelayproject", "openrelayproject"),
-                new IceServersResponse.IceServer("turn:openrelay.metered.ca:443", "openrelayproject", "openrelayproject"),
-                new IceServersResponse.IceServer("turn:openrelay.metered.ca:443?transport=tcp", "openrelayproject", "openrelayproject")));
+        var fallback = new IceServersResponse(List.of(new IceServersResponse.IceServer(STUN)));
         fallback.setFallback(true);
         return fallback;
     }
