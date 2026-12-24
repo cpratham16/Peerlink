@@ -256,8 +256,8 @@ for (const action of ['sender cancel', 'receiver cancel', 'storage failure']) {
   });
 }
 
-test('a replacement channel resumes at the first uncommitted index', async ({ page, browser }) => {
-  const expected = Buffer.alloc(2 * 1024 ** 2 + 17000, 90);
+test('repeated channel loss resumes exactly once per committed window', async ({ page, browser }) => {
+  const expected = Buffer.alloc(6 * 1024 ** 2 + 17000, 90);
   await page.addInitScript(() => {
     window.sentIndices = [];
     const send = RTCDataChannel.prototype.send;
@@ -273,8 +273,8 @@ test('a replacement channel resumes at the first uncommitted index', async ({ pa
     const send = RTCDataChannel.prototype.send;
     RTCDataChannel.prototype.send = function (raw) {
       const msg = JSON.parse(raw);
-      if (msg.type === 'stored' && !window.interrupted) {
-        window.interrupted = msg.count;
+      if (msg.type === 'stored' && (window.interrupted ?? 0) < 2) {
+        window.interrupted = (window.interrupted ?? 0) + 1;
         window.connections.at(-1).close();
         return;
       }
@@ -284,7 +284,7 @@ test('a replacement channel resumes at the first uncommitted index', async ({ pa
   const file = receiver.waitForEvent('download');
   await accept(receiver, new URL(link, page.url()).href);
   await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible({ timeout: 30000 });
-  expect(await receiver.evaluate(() => window.interrupted)).toBeGreaterThan(0);
+  expect(await receiver.evaluate(() => window.interrupted)).toBe(2);
   expect(await page.evaluate(() => window.connections.length)).toBeGreaterThan(1);
   const indices = await page.evaluate(() => window.sentIndices);
   expect(indices).toEqual(indices.map((_, i) => i));
@@ -408,7 +408,7 @@ test('quota error after a checkpoint retains committed bytes for retry', async (
     const write = db.chunks.bulkPut.bind(db.chunks);
     let windows = 0;
     db.chunks.bulkPut = function (...args) {
-      if (++windows === 2) throw new DOMException('disk full', 'QuotaExceededError');
+      if ([2, 3].includes(++windows)) throw new DOMException('disk full', 'QuotaExceededError');
       return write(...args);
     };
     const send = RTCDataChannel.prototype.send;
@@ -423,6 +423,9 @@ test('quota error after a checkpoint retains committed bytes for retry', async (
   await expect(receiver.getByText(/Browser storage is full/)).toBeVisible();
   await expect(page.getByText(/Receiver storage is full/)).toBeVisible();
   const download = receiver.waitForEvent('download');
+  await page.getByRole('button', { name: 'Retry transfer' }).click();
+  await expect.poll(() => receiver.evaluate(() => window.missing[0].start)).toBeGreaterThan(0);
+  await expect(page.getByText(/Receiver storage is full/)).toBeVisible();
   await page.getByRole('button', { name: 'Retry transfer' }).click();
   await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
   expect(await receiver.evaluate(() => window.missing[0].start === window.committed)).toBe(true);
@@ -444,6 +447,7 @@ test('save survives reload, picker cancellation, failed write and fallback downl
     window.output = [];
     window.showSaveFilePicker = async () => {
       if (++calls === 1) throw new DOMException('cancel', 'AbortError');
+      if (calls === 3) throw new DOMException('denied', 'NotAllowedError');
       return { createWritable: async () => ({
         write(data) {
           if (calls === 2) throw new Error('Destination full');
@@ -461,12 +465,20 @@ test('save survives reload, picker cancellation, failed write and fallback downl
   await expect(receiver.getByRole('alert')).toContainText('Destination full');
   expect(await receiver.evaluate(() => window.aborted)).toBe(true);
   await save.click();
+  await expect(receiver.getByRole('alert')).toContainText('Save permission denied');
+  await save.click();
   await expect(receiver.getByText(/File saved/)).toBeVisible();
   expect(Buffer.from(await receiver.evaluate(() => window.output))).toEqual(bytes);
   await receiver.evaluate(() => { window.showSaveFilePicker = undefined; });
   const retry = receiver.waitForEvent('download');
   await save.click();
   expect(await readFile(await (await retry).path())).toEqual(bytes);
+  await receiver.evaluate(async () => {
+    const { db } = await import('/src/services/TransferDatabase.ts');
+    await db.chunks.clear();
+  });
+  await save.click();
+  await expect(receiver.getByRole('alert')).toContainText('missing or damaged');
   await receiver.getByTitle('Delete stored copy').click();
   await expect(save).toHaveCount(0);
   await receiver.close();
@@ -663,4 +675,75 @@ test('accessible keyboard transfer needs consent and saves a long, empty filenam
   await receiver.keyboard.press('Enter');
   expect((await readFile(await (await download).path())).length).toBe(0);
   await context.close();
+});
+
+test('blocked storage leaves the room available to another browser', async ({ page, browser }) => {
+  const link = new URL(await share(page, Buffer.from('storage probe')), page.url()).href;
+  const blocked = await browser.newPage();
+  await prepare(blocked);
+  await blocked.addInitScript(() => {
+    IDBFactory.prototype.open = () => { throw new DOMException('denied', 'SecurityError'); };
+  });
+  await accept(blocked, link);
+  await expect(blocked.getByRole('heading', { name: 'Browser storage unavailable' })).toBeVisible();
+  expect(await blocked.evaluate(() => window.signals.length)).toBe(0);
+  const receiver = await browser.newPage();
+  await prepare(receiver);
+  await accept(receiver, link);
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
+  await Promise.all([blocked.close(), receiver.close()]);
+});
+
+test('cancel waiting and active files while a checkpoint is stalled', async ({ page, browser }) => {
+  const expected = Buffer.from('last file');
+  const link = await share(page, [Buffer.alloc(3 * 1024 ** 2), Buffer.from('skip'), expected]);
+  await page.getByRole('button', { name: 'Cancel transfer of sample.bin' }).nth(1).click();
+  await expect(page.getByText('• cancelled')).toHaveCount(1);
+  const receiver = await browser.newPage();
+  await prepare(receiver);
+  await receiver.addInitScript(() => {
+    const send = RTCDataChannel.prototype.send;
+    RTCDataChannel.prototype.send = function (raw) {
+      if (JSON.parse(raw).type === 'stored') {
+        window.stalled = true;
+        return;
+      }
+      return send.call(this, raw);
+    };
+  });
+  const downloads = [];
+  receiver.on('download', file => downloads.push(file));
+  await accept(receiver, new URL(link, page.url()).href);
+  await receiver.waitForFunction(() => window.stalled);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByText('• cancelled')).toHaveCount(2);
+  await expect(page.getByText('Delivery confirmed by receiver', { exact: true })).toBeVisible();
+  await expect.poll(() => downloads.length).toBe(1);
+  expect(await readFile(await downloads[0].path())).toEqual(expected);
+  await receiver.close();
+});
+
+test('delayed checkpoints and acknowledgment keep the queue in order', async ({ page, browser }) => {
+  const files = [Buffer.alloc(3 * 1024 ** 2, 74), Buffer.from('last file')];
+  const link = await share(page, files);
+  const receiver = await browser.newPage();
+  await prepare(receiver);
+  await receiver.addInitScript(() => {
+    const send = RTCDataChannel.prototype.send;
+    RTCDataChannel.prototype.send = function (raw) {
+      if (['stored', 'ready', 'ack'].includes(JSON.parse(raw).type)) {
+        window.delays = (window.delays ?? 0) + 1;
+        return void setTimeout(() => send.call(this, raw), 650);
+      }
+      return send.call(this, raw);
+    };
+  });
+  const downloads = [];
+  receiver.on('download', file => downloads.push(file));
+  await accept(receiver, new URL(link, page.url()).href);
+  await expect(page.getByText('• completed')).toHaveCount(2, { timeout: 30000 });
+  expect(await receiver.evaluate(() => window.delays)).toBeGreaterThanOrEqual(5);
+  await expect.poll(() => downloads.length).toBe(2);
+  for (let i = 0; i < files.length; i++) expect((await readFile(await downloads[i].path())).equals(files[i])).toBe(true);
+  await receiver.close();
 });

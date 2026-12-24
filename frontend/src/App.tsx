@@ -31,6 +31,8 @@ function App() {
   
   // Routing state
   const isReceiveView = window.location.pathname.startsWith('/receive/');
+  const supported = window.isSecureContext && typeof RTCPeerConnection === 'function'
+    && typeof crypto.randomUUID === 'function';
   const urlRoomId = isReceiveView ? window.location.pathname.split('/receive/')[1] : null;
 
   const [accepted, setAccepted] = useState(() => {
@@ -56,6 +58,7 @@ function App() {
   const [preparing, setPreparing] = useState(false);
 
   useEffect(() => {
+    if (!supported) return;
     if (urlRoomId && accepted) connect(receiverAccess(urlRoomId));
     else if (!isReceiveView) {
       const access = restoreSender();
@@ -65,7 +68,7 @@ function App() {
       }
     }
     return () => stopRecording.current?.();
-  }, [urlRoomId, connect, accepted, isReceiveView]);
+  }, [urlRoomId, connect, accepted, isReceiveView, supported]);
 
   useEffect(() => {
     if (store.roomId) heading.current?.focus();
@@ -141,7 +144,14 @@ function App() {
           </div>
           <ConnectionStatus />
           <ErrorPanel onRetry={handleRetry} onCreateNew={handleCreateNew} />
-          {invitation ? (
+          {!supported ? (
+            <section className="card stack" role="alert">
+              <h2>File transfer unavailable</h2>
+              <p>{window.isSecureContext
+                ? 'Open this link in a browser that supports WebRTC and secure file transfers.'
+                : 'Open PeerLink over HTTPS to transfer files securely.'}</p>
+            </section>
+          ) : invitation ? (
             <section className="card stack">
               <ArrowDownToLine size={32} className="accent" />
               <h2>Do you trust the sender?</h2>

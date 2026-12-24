@@ -1,5 +1,5 @@
 // Only target the disposable localhost Compose project in deploy/smoke.env.
-const { chromium, firefox, request, expect } = require('@playwright/test');
+const { chromium, firefox, webkit, request, expect } = require('@playwright/test');
 const { execFileSync } = require('node:child_process');
 const { readFile } = require('node:fs/promises');
 const assert = require('node:assert/strict');
@@ -8,7 +8,7 @@ const management = 'http://127.0.0.1:19090/actuator/';
 const compose = (...args) => execFileSync('docker',
   ['compose', '--env-file', 'deploy/smoke.env', '-p', 'peerlink-m6', ...args], { encoding: 'utf8' });
 
-async function transfer(sender, receiver, relay) {
+async function transfer(sender, receiver, relay, inspectCopy) {
   const start = Date.now();
   const pages = [];
   let violations = 0;
@@ -44,7 +44,21 @@ async function transfer(sender, receiver, relay) {
     });
     const { shareLink } = await (await creating).json();
     await expect(a.getByText('WAITING', { exact: true })).toBeVisible({ timeout: 20000 });
-    await b.goto(origin + shareLink);
+    const invite = a.getByRole('img', { name: 'QR code for the private invite link' });
+    const screenshot = await invite.screenshot();
+    const pixels = await a.evaluate(async bytes => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      return { width: canvas.width, height: canvas.height,
+        data: Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data) };
+    }, Array.from(screenshot));
+    const decoded = require('jsqr')(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height);
+    assert.ok(decoded?.data === origin + shareLink, 'Rendered QR does not match the invitation');
+    await b.goto(decoded.data);
     const downloading = b.waitForEvent('download', { timeout: 45000 });
     await b.getByRole('button', { name: 'Accept files' }).click();
     const download = await downloading;
@@ -53,6 +67,7 @@ async function transfer(sender, receiver, relay) {
     if (relay) await expect(a.getByText('Relayed connection')).toBeVisible({ timeout: 15000 });
     assert.equal(violations, 0, 'Browser reported script or content policy errors');
     console.log(sender.version(), 'to', receiver.version(), relay ? 'TURN' : 'local', payload.length, 'bytes verified in', Date.now() - start, 'ms');
+    if (inspectCopy) await inspectCopy(b, payload);
   } finally {
     await Promise.all(pages.map(page => page.close()));
   }
@@ -111,6 +126,23 @@ async function main() {
     await transfer(chrome, fox);
     await transfer(fox, chrome);
     await testRelay(chrome);
+    const kit = await webkit.launch();
+    browsers.push(kit);
+    const mobile = await kit.newPage({ ignoreHTTPSErrors: true, viewport: { width: 375, height: 812 },
+      isMobile: true, hasTouch: true });
+    await mobile.goto(origin + '/receive/test');
+    const supportsRTC = await mobile.evaluate(() => typeof RTCPeerConnection === 'function');
+    if (supportsRTC) {
+      await expect(mobile.getByRole('button', { name: 'Accept files' })).toBeVisible();
+      await mobile.getByRole('link', { name: 'Decline' }).tap();
+      await expect(mobile.getByRole('heading', { name: 'Send files' })).toBeVisible();
+    } else {
+      await expect(mobile.getByText('File transfer unavailable')).toBeVisible();
+      await expect(mobile.getByRole('button', { name: 'Accept files' })).toHaveCount(0);
+    }
+    assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('WebKit', kit.version(), supportsRTC ? 'touch invitation' : 'unsupported RTC fallback');
+    await mobile.close();
     const stats = await (await api.get(management + 'prometheus')).text();
     for (const metric of ['peerlink_rooms', 'peerlink_sockets', 'peerlink_api_seconds_count',
       'peerlink_signal_rejections_total', 'peerlink_turn_available']) assert.ok(stats.includes(metric), metric);
@@ -130,7 +162,8 @@ async function main() {
     await api.dispose();
   }
 }
-main().catch(error => {
+module.exports = { transfer };
+if (require.main === module) main().catch(error => {
   // Do not print raw request diagnostics, page content, invite paths or credentials.
   console.error('Smoke failed:', error.name, error.stack?.match(/smoke\.cjs:\d+:\d+/)?.[0]);
   process.exitCode = 1;

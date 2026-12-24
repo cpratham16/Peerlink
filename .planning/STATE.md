@@ -17,7 +17,7 @@ progress:
 **Version:** v1.0
 **Status:** M6 deployment and operational checks implemented, release validation open
 **Current Phase:** 7
-**Next action** — Complete the outstanding [release matrix](../docs/validation/M6.md) before tagging.
+**Next action** — Verify the [production candidate](../docs/validation/PRODUCTION.md) on target devices and the production host before tagging.
 
 ## Project Reference
 

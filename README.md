@@ -40,7 +40,7 @@ Set `FRONTEND_URL` on the server for a different browser origin. Setting both `M
 
 ## Deployment and release checks
 
-The [deployment runbook](docs/DEPLOYMENT.md) covers the single-instance TLS deployment, certificate and provider setup, private health and Prometheus endpoints, smoke tests, scans and rollback. Use a fresh deployment with the matching client and server. See [M6 validation and remaining release gates](docs/validation/M6.md) before publishing a release.
+The [deployment runbook](docs/DEPLOYMENT.md) covers the single-instance TLS deployment, certificate and provider setup, private health and Prometheus endpoints, smoke tests, scans and rollback. Use a fresh deployment with the matching client and server. See [production candidate validation](docs/validation/PRODUCTION.md) for the tested package, preflight and outstanding release gates.
 
 ## Verify changes
 

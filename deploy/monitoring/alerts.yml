@@ -1,0 +1,26 @@
+groups:
+  - name: peerlink
+    rules:
+      - alert: PeerLinkUnreachable
+        expr: up{job="peerlink"} == 0 or absent(up{job="peerlink"})
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: PeerLink monitoring endpoint is unreachable
+      - alert: PeerLinkNearCapacity
+        expr: peerlink_rooms{job="peerlink"} > 820 or peerlink_sockets{job="peerlink"} > 1638
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Check PeerLink room and socket capacity
+      - alert: PeerLinkApiErrors
+        expr: increase(peerlink_api_seconds_count{job="peerlink",result="error"}[5m]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: PeerLink API failures detected
+      - alert: PeerLinkRelayUnavailable
+        expr: peerlink_turn_available{job="peerlink",relay="managed"} == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Check managed TURN provisioning and rotation

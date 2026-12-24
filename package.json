@@ -10,6 +10,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "jsqr": "1.4.0"
   }
 }

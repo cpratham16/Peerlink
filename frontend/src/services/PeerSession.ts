@@ -1,6 +1,7 @@
 import { initialConnection, useConnectionStore } from '../store/useConnectionStore';
 import { selectedRoute } from './NetworkRoute';
 import { recoverRoom } from './TransferStorage';
+import { db } from './TransferDatabase';
 import { useTransferStore } from '../store/useTransferStore';
 import { Sender } from './TransferService';
 import { messageLimit } from './TransferProtocol';
@@ -51,6 +52,15 @@ export class PeerSession {
   async start() {
     update({ ...initialConnection, roomId: this.access.roomId,
       isInitiator: this.access.role === 'sender', peerState: 'connecting' });
+    // A receiver unable to open storage must not reserve the single receiver slot.
+    if (this.access.role === 'receiver') {
+      try {
+        await db.open();
+      } catch {
+        return this.fail('STORAGE_UNAVAILABLE');
+      }
+      if (this.closed) return;
+    }
     try {
       const { iceServers, fallback } = await getIceServers();
       if (this.closed) return;

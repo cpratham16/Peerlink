@@ -18,6 +18,13 @@ export function ErrorPanel({ onRetry, onCreateNew }: ErrorPanelProps) {
 
   const getErrorContent = () => {
     switch (error.code) {
+      case 'STORAGE_UNAVAILABLE':
+        return {
+          heading: 'Browser storage unavailable',
+          body: 'Allow site storage and reload, or open the invitation in another browser.',
+          actionLabel: 'Reload',
+          actionFn: () => window.location.reload()
+        };
       case 'ROOM_FULL':
         return {
           heading: "Room full",

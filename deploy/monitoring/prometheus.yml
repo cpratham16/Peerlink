@@ -1,0 +1,13 @@
+# Sample for a Prometheus instance running directly on the Docker host.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files:
+  - alerts.yml
+scrape_configs:
+  - job_name: peerlink
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['127.0.0.1:9090']
+        # Set this to managed only when using the provider.
+        labels: { relay: disabled }

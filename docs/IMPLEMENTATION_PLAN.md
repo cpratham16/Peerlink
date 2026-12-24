@@ -152,7 +152,7 @@ Acceptance: keyboard-only complete workflow; manual screen-reader/mobile review;
 
 ## M6 — Deployment and release validation
 
-Implemented on `codex/release-readiness`. See [deployment](DEPLOYMENT.md) and [validation status](validation/M6.md). Release approval and tagging remain open.
+Implemented on `codex/release-readiness`. See [deployment](DEPLOYMENT.md) and [validation status](validation/M6.md). [Production preparation](validation/PRODUCTION.md) adds packaging, alert checks and rollback rehearsal. Release approval and tagging remain open.
 
 - Add deployment configuration and a runbook covering HTTPS/WSS, SPA receive routes, health/readiness, allowed origins, provider configuration, shutdown and rollback.
 - Explicitly support one signaling instance initially. Record restart/reconnect effects and limits.
@@ -180,9 +180,9 @@ For each result record commit SHA, versions, file sizes, duration, peak memory w
 
 - [ ] Clean checkout builds and all automated gates pass.
 - [ ] No unresolved P0 findings; P1 findings fixed or explicitly release-scoped with tested limitations.
-- [ ] Sequential files and cancellation pass with delayed receive processing.
-- [ ] Reload/reconnect recovery is byte-exact on supported paths.
-- [ ] No premature sender success; receiver and save states are truthful.
+- [x] Sequential files and cancellation pass with delayed receive processing.
+- [x] Reload/reconnect recovery is byte-exact on supported paths.
+- [x] No premature sender success; receiver and save states are truthful.
 - [x] Room isolation, resource bounds and secret-redaction tests pass.
 - [ ] Browser/network matrix recorded; published file-size limits match evidence.
 - [x] Deployment, monitoring, retention and rollback documented.

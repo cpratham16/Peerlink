@@ -1,6 +1,6 @@
 # Deploying PeerLink
 
-Use one Linux Docker host with Compose v2, one DNS name and one signaling process. The [release matrix](validation/M6.md) lists outstanding checks. This configuration does not provision a host, DNS, relay account or a certificate.
+Use one Linux Docker host with Compose v2, one DNS name and one signaling process. The [release matrix](validation/PRODUCTION.md) lists outstanding checks. This configuration does not provision a host, DNS, relay account or a certificate.
 
 ## Build a candidate
 
@@ -21,26 +21,37 @@ Use a disposable host without a conflicting 172.29.73.0/24 network. Run from the
 mkdir -p build/tls
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
   -keyout build/tls/localhost.key -out build/tls/localhost.crt
-npx playwright install --with-deps chromium firefox
+npx playwright install --with-deps chromium firefox webkit
+export BUILD_REVISION=$(git rev-parse HEAD)
 docker compose --env-file deploy/smoke.env -p peerlink-m6 up --wait --build --wait-timeout 120
 node deploy/smoke.cjs
+node deploy/check-alerts.cjs
+node deploy/rehearse.cjs
 npm audit --audit-level=high
 npm --prefix frontend audit --audit-level=high
-node deploy/security.cjs
+node deploy/security.cjs --bundle
+node deploy/test-preflight.cjs
 docker compose --env-file deploy/smoke.env -p peerlink-m6 down
 ```
 
+The rehearsal checks TLS replacement and retained bytes on the private test stack. For an actual image rollback, supply the previous full commit as the argument to `node deploy/rehearse.cjs` after loading the corresponding local image tags. Only use an image pair compatible with this Compose layout. The alert test sends a notification to a disposable HTTP listener on the test network.
+
 The scanner checks the current contents of tracked files, npm license declarations and exported smoke images. It requires Docker and downloads public advisory databases. It never mounts the Docker socket inside the scanner. Review all findings, including dependencies with no fix and license obligations. The release job fails on high or critical vulnerabilities, potential secrets, changes outside the reviewed npm runtime license set or missing image scan coverage. Keep build outputs and reports private. Review image and application notices before redistribution.
+
+## Transfer the candidate
+
+From a clean checkout the bundle command requires image revision labels matching HEAD and produces `build/peerlink-<full commit>/`. It includes the two scanned Linux image archives, the image IDs, a fixed-tag Compose file without build instructions, a preflight script, monitoring examples, runbooks and SHA256SUMS. The output directory must be new for each run. Keep test credentials, local trust overrides and machine-specific secrets out of the bundle. Preserve the previous bundle separately.
+
+Transfer this directory through an authenticated private channel. Record the digest of SHA256SUMS separately at the source, then compare it on the destination before loading images. File checksums alone cannot establish who published them. Use Node 24, a compatible Linux Docker host and the production bundle directory for the steps below. Use a clean shell with no environment overrides. If starting from a source checkout instead, build and validate the package first.
 
 ## Configure a host
 
-Create a protected file outside Git such as `/etc/peerlink/production.env`. Use a lowercase host without scheme, path or port. Supply the public certificate chain and corresponding unencrypted private key from your certificate manager. Restrict host access to these files. Permit inbound TCP 80 and 443. Port 80 redirects to HTTPS. Management binds to host loopback only. The proxy terminates TLS, serves SPA entry points including /receive/* and forwards /api/* and /ws/signal. The private hop is unencrypted. Keep unrelated containers off this network.
+Use the included `deploy/production.env.example` as a template for a protected file outside Git such as `/etc/peerlink/production.env`. Use a lowercase host without scheme, path or port. Supply the public certificate chain and corresponding unencrypted private key from your certificate manager. Restrict host access to these files. Permit inbound TCP 80 and 443. Port 80 redirects to HTTPS. Management binds to host loopback only. The proxy terminates TLS, serves SPA entry points including /receive/* and forwards /api/* and /ws/signal. The private hop is unencrypted. Keep unrelated containers off this network.
 
 ```dotenv
 PUBLIC_HOST=share.example.org
 TLS_CERT_FILE=/etc/peerlink/fullchain.pem
 TLS_KEY_FILE=/etc/peerlink/privkey.pem
-RELEASE=replace-with-tested-sha
 ```
 
 Compose supplies the Spring prod profile and FRONTEND_URL. Only the edge at 172.29.73.2 is trusted for forwarded source addresses. It overwrites client forwarding headers. If the subnet conflicts, change both service addresses, IPAM and the Tomcat proxy pattern together. Do not add a CDN or shared upstream without revisiting address handling. API requests are limited to 120 per address per minute. Carrier NAT can share this budget. Monitor the 1,024-room and 2,048-socket limits.
@@ -49,23 +60,22 @@ For managed TURN, set METERED_DOMAIN to the account label and METERED_SECRET_FIL
 
 ## Start and observe
 
-Stop the smoke project first. Promote the exact scanned image pair under a fresh release identifier. For a different host, transfer both images through your private image distribution process and verify matching image IDs. Keep the release-specific checkout and configuration as well.
+Stop the smoke project first. Set mode 600 on the environment file and TLS private key. For the optional TURN key grant read access only to the operator and the signaling container user. Check the host firewall and verify DNS points at the intended host. The preflight checks the Compose configuration, image identities, private management binding, key pair, hostname, trust chain and over seven days of certificate life using a temporary loopback listener. It does not call the provider or validate public DNS. Stage before exposing the host.
 
 ```sh
-release=$(git rev-parse HEAD)
-docker tag peerlink-edge:smoke peerlink-edge:$release
-docker tag peerlink-signaling:smoke peerlink-signaling:$release
-export RELEASE=$release
-docker compose --env-file /etc/peerlink/production.env config --quiet
-docker compose --env-file /etc/peerlink/production.env up -d --no-build --wait
+sha256sum -c SHA256SUMS
+docker image load -i signaling.tar
+docker image load -i edge.tar
+node deploy/preflight.cjs /etc/peerlink/production.env
+docker compose --env-file /etc/peerlink/production.env up -d --no-build --pull never --wait
 curl -fsS http://127.0.0.1:9090/actuator/health/liveness
 curl -fsS http://127.0.0.1:9090/actuator/health/readiness
 curl -fsS https://share.example.org/receive/check -o /dev/null
 ```
 
-Confirm a small transfer from two browser profiles and check the saved bytes. Verify the certificate with normal browser trust. Renew through the host certificate manager before expiration and recreate edge with `docker compose --env-file /etc/peerlink/production.env up -d --force-recreate --no-build edge --no-deps` so bind-mounted files are reloaded. Recheck WSS after renewal.
+Confirm a small transfer from two browser profiles and check the saved bytes. Verify the certificate with normal browser trust. Renew through the host certificate manager before expiration and recreate edge with `docker compose --env-file /etc/peerlink/production.env up -d --force-recreate --no-build edge --no-deps` so bind-mounted files are reloaded. Changing the path alone can leave the old certificate mounted. Compare the served certificate with the replacement and recheck WSS after renewal.
 
-Scrape `http://127.0.0.1:9090/actuator/prometheus` from the host every 15 seconds. Monitor the public landing page separately. Health covers Spring availability. Test actual WebRTC, relay and saving separately. Suggested initial alerts follow.
+The included `deploy/monitoring/prometheus.yml` and `alerts.yml` are host-side examples. Set the relay label to managed only if using TURN, connect Prometheus to your Alertmanager and verify delivery to your actual on-call destination before launch. Scrape `http://127.0.0.1:9090/actuator/prometheus` from the host every 15 seconds. Monitor the public landing page separately. Health covers Spring availability. Test actual WebRTC, relay and saving separately. Suggested initial alerts follow.
 
 | Signal | Response |
 | --- | --- |
@@ -81,4 +91,4 @@ Keep proxy access logs off. Do not enable request bodies, HTTP debug traces or p
 
 Notify participants and stop distributing invitations. Wait for transfers to finish and check the socket gauge. Stop edge first, then signaling with `docker compose --env-file /etc/peerlink/production.env stop`. Spring has 20 seconds per shutdown phase and Compose allows 35 seconds for the server. Rooms and leases are in memory. A restart invalidates invitations and prevents renegotiation in old rooms. Ask both participants to open a fresh room and select the originals again. Browser copies may remain available in Activity.
 
-For rollback, restore the prior compatible checkout, certificates and configuration, set RELEASE to the previously saved tag and repeat the no-build start and probe steps. Deploy the two images together. Check IndexedDB compatibility before downgrading. Save existing browser copies first. Never clear user storage as part of rollback. Adding signaling replicas requires shared, atomic room ownership and routing.
+For rollback, return to the previous bundle directory, restore the matching configuration and repeat checksum verification, import, preflight, startup and probes. Keep the same Compose project name (peerlink). Deploy the two images together. Check IndexedDB compatibility before downgrading. Save existing browser copies first. Never clear user storage as part of rollback. Adding signaling replicas requires shared, atomic room ownership and routing.

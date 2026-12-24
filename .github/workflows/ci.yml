@@ -74,6 +74,8 @@ jobs:
 
   release:
     needs: backend
+    env:
+      BUILD_REVISION: ${{ github.sha }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -91,7 +93,7 @@ jobs:
       - run: npm --prefix frontend run build
       - run: ./gradlew bootJar --no-daemon
         working-directory: backend
-      - run: npx playwright install --with-deps chromium firefox
+      - run: npx playwright install --with-deps chromium firefox webkit
       - name: Start disposable TLS deployment
         run: |
           mkdir -p build/tls
@@ -99,7 +101,9 @@ jobs:
             -keyout build/tls/localhost.key -out build/tls/localhost.crt
           docker compose --env-file deploy/smoke.env -p peerlink-m6 up --wait --build --wait-timeout 120
       - run: node deploy/smoke.cjs
-      - run: node deploy/security.cjs
-        if: ${{ !cancelled() }}
+      - run: node deploy/check-alerts.cjs
+      - run: node deploy/rehearse.cjs
+      - run: node deploy/security.cjs --bundle
+      - run: node deploy/test-preflight.cjs
       - run: docker compose --env-file deploy/smoke.env -p peerlink-m6 down
         if: always()

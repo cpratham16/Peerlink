@@ -20,6 +20,13 @@ async function loadHistory() {
 }
 
 function saveError(error: unknown) {
+  if (error instanceof Error && error.name === 'NotAllowedError') {
+    return 'Save permission denied. Your browser copy is still available. Choose another destination or allow access.';
+  }
+  if (error instanceof Error && ['Missing or truncated stored chunk', 'Stored copy failed verification',
+    'Verified copy unavailable'].includes(error.message)) {
+    return 'This browser copy is missing or damaged. Ask the sender to send the file again.';
+  }
   if (error instanceof Error && error.message.startsWith('This copy is in use')) return error.message;
   if (error instanceof Error && (error.name === 'QuotaExceededError' || error.message === 'Destination full')) {
     return 'Destination full. Choose another drive or free space and try again.';

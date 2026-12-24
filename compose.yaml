@@ -5,7 +5,9 @@ services:
       context: .
       dockerfile: deploy/Dockerfile
       target: signaling
-    image: peerlink-signaling:${RELEASE:-local}
+      labels:
+        org.opencontainers.image.revision: ${BUILD_REVISION:-development}
+    image: peerlink-signaling:${RELEASE:?Set the tested release revision}
     environment:
       SPRING_PROFILES_ACTIVE: prod
       FRONTEND_URL: https://${PUBLIC_HOST:?Set PUBLIC_HOST}${ORIGIN_PORT:-}
@@ -36,7 +38,9 @@ services:
       context: .
       dockerfile: deploy/Dockerfile
       target: edge
-    image: peerlink-edge:${RELEASE:-local}
+      labels:
+        org.opencontainers.image.revision: ${BUILD_REVISION:-development}
+    image: peerlink-edge:${RELEASE:?Set the tested release revision}
     depends_on:
       signaling:
         condition: service_healthy
@@ -47,6 +51,12 @@ services:
     ports:
       - "${HTTP_BIND:-80}:80"
       - "${HTTPS_BIND:-443}:443"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "--header", "Host: ${PUBLIC_HOST}", "-O", "/dev/null", "https://127.0.0.1/"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
     read_only: true
     tmpfs: [/var/cache/nginx, /var/run, /etc/nginx/conf.d]

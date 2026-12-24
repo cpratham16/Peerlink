@@ -1,0 +1,40 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="peerlink"}'
+        values: '0 0 1 1 1 1 1'
+      - series: 'peerlink_rooms{job="peerlink"}'
+        values: '821x6'
+      - series: 'peerlink_turn_available{job="peerlink",relay="managed"}'
+        values: '0x6'
+      - series: 'peerlink_turn_available{job="peerlink",relay="disabled"}'
+        values: '0x6'
+      - series: 'peerlink_api_seconds_count{job="peerlink",result="error"}'
+        values: '0 0 1 2 4 4 4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PeerLinkUnreachable
+        exp_alerts:
+          - exp_labels: { job: peerlink, severity: critical }
+            exp_annotations: { summary: PeerLink monitoring endpoint is unreachable }
+      - eval_time: 2m
+        alertname: PeerLinkUnreachable
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: PeerLinkNearCapacity
+        exp_alerts:
+          - exp_labels: { job: peerlink, severity: warning }
+            exp_annotations: { summary: Check PeerLink room and socket capacity }
+      - eval_time: 5m
+        alertname: PeerLinkRelayUnavailable
+        exp_alerts:
+          - exp_labels: { job: peerlink, relay: managed, severity: warning }
+            exp_annotations: { summary: Check managed TURN provisioning and rotation }
+      - eval_time: 4m
+        alertname: PeerLinkApiErrors
+        exp_alerts:
+          - exp_labels: { job: peerlink, result: error, severity: warning }
+            exp_annotations: { summary: PeerLink API failures detected }
