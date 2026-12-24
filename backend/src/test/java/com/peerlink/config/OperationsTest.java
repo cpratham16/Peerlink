@@ -10,6 +10,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import java.lang.ref.Reference;
 import java.util.List;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,7 +32,8 @@ class OperationsTest {
     @Test void failures_are_correlated_without_leaking_request_or_exception(CapturedOutput logs) throws Exception {
         var meters = new SimpleMeterRegistry();
         var sessions = new SessionManager();
-        var filter = new Operations(meters, sessions, new TurnCredentialService());
+        var turn = new TurnCredentialService();
+        var filter = new Operations(meters, sessions, turn);
         var room = sessions.createRoom();
         var request = new MockHttpServletRequest("GET", "/api/rooms/" + room.roomId());
         request.addHeader("X-Request-ID", room.ownerToken());
@@ -48,6 +50,9 @@ class OperationsTest {
         assertEquals(1, meters.get("peerlink.api").tag("result", "error").timer().count());
         assertEquals(1, meters.get("peerlink.rooms").gauge().value());
         assertEquals(0, meters.get("peerlink.turn.available").gauge().value());
+        // Micrometer gauges keep weak references. Spring owns these beans in production.
+        Reference.reachabilityFence(turn);
+        Reference.reachabilityFence(sessions);
         String output = logs.getAll() + response.getContentAsString() + meters.getMeters().stream()
                 .map(m -> m.getId().toString()).toList();
         for (var sensitive : List.of(room.roomId(), room.ownerToken(), "confidential.bin", "private-canary"))
